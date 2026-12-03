@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import re
 import zlib
 from unfurl import utils
 
@@ -42,19 +41,17 @@ b32_zip_edge = {
 
 
 def _queue_inflated(unfurl, node, inflated_bytes, edge, hover):
-    """Add a node for decompressed bytes: a string if it's printable ASCII that
-    looks like URL-ish data, otherwise the raw bytes for a downstream parser."""
-    try:
-        inflated_str = inflated_bytes.decode('ascii', errors='strict')
-        if re.fullmatch(r'[\w=&%\.-]+', inflated_str):
-            unfurl.add_to_queue(
-                data_type='string', key=None, value=inflated_str,
-                parent_id=node.node_id, hover=hover, incoming_edge_config=edge)
-            return
-    except UnicodeDecodeError:
-        # If we couldn't decode the inflated bytes as ASCII, that's ok; we'll
-        # just show the raw inflated bytes below.
-        pass
+    """Add a node for decompressed bytes: a string if it's printable ASCII,
+    otherwise the raw bytes for a downstream parser (such as protobuf).
+
+    Text goes out as a plain 'string' so the usual parsers can type it: a URL
+    is recognized and split by parse_url, JSON by parse_json, and so on.
+    """
+    if utils.is_printable_ascii(inflated_bytes):
+        unfurl.add_to_queue(
+            data_type='string', key=None, value=inflated_bytes.decode('ascii'),
+            parent_id=node.node_id, hover=hover, incoming_edge_config=edge)
+        return
 
     unfurl.add_to_queue(
         data_type='bytes', key=None, value=inflated_bytes, parent_id=node.node_id,

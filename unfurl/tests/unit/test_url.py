@@ -473,5 +473,19 @@ class TestPathParameters(unittest.TestCase):
                               if isinstance(node.value, str)])
 
 
+class TestNonStrValues(unittest.TestCase):
+
+    def test_bytes_url_is_not_relabeled(self):
+        """urlparse() accepts bytes; a bytes node must not become a 'url' with a
+        bytes value, which crashes the str-expecting parsers that follow."""
+        test = Unfurl(remote_lookups=False)
+        test.add_to_queue(data_type='bytes', key=None, value=b'http://example.com/page')
+        test.parse_queue()
+
+        root = test.nodes[1]
+        self.assertEqual('bytes', root.data_type)
+        self.assertFalse([n for n in test.nodes.values() if n.data_type.startswith('url')])
+
+
 if __name__ == '__main__':
     unittest.main()
