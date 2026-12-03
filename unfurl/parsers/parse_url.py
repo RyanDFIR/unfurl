@@ -146,6 +146,11 @@ def try_semicolon_delimited_pairs(unfurl_instance, node) -> bool:
 
 def run(unfurl, node):
 
+    # urlparse() also accepts bytes, which would otherwise relabel a bytes node as
+    # 'url' while its value stays bytes, breaking every str-expecting parser after it.
+    if not isinstance(node.value, str):
+        return
+
     # A defanged or otherwise unclean input is parsed through its cleaned version instead
     if will_be_cleaned(node):
         return
