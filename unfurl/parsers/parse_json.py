@@ -29,6 +29,21 @@ json_hover_text = ('This was parsed as JavaScript Object Notation (JSON), <br>'
                    'which uses human-readable text to store and transmit data objects')
 
 
+def list_item_label(item):
+    """Label for one item of a JSON array: a count for a container, else the value itself.
+
+    Scalars other than strings are shown as their JSON literals (null, true, 3.5), so an
+    array of nulls reads as it was written instead of as Python's None.
+    """
+    if isinstance(item, dict):
+        return f'{{{len(item)} keys}}'
+    if isinstance(item, list):
+        return f'[{len(item)} items]'
+    if isinstance(item, str):
+        return item
+    return json.dumps(item)
+
+
 def run(unfurl, node):
 
     if node.data_type in ('url.query.pair', 'string'):
@@ -52,7 +67,7 @@ def run(unfurl, node):
             elif isinstance(json_obj, list):
                 for item in json_obj:
                     unfurl.add_to_queue(
-                        data_type='json', key=None, value=item, label=f'[{len(item)} items]',
+                        data_type='json', key=None, value=item, label=list_item_label(item),
                         hover=json_hover_text, parent_id=node.node_id, incoming_edge_config=json_edge)
 
         except Exception as e:
@@ -95,7 +110,8 @@ def run(unfurl, node):
             try:
                 for value in node_value:
                     unfurl.add_to_queue(
-                        data_type='json', key=None, value=value, hover=json_hover_text,
+                        data_type='json', key=None, value=value, label=list_item_label(value),
+                        hover=json_hover_text,
                         parent_id=node.node_id, incoming_edge_config=json_edge)
 
             except Exception as e:

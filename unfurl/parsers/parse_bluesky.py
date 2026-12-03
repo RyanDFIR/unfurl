@@ -15,6 +15,7 @@
 import base64
 from typing import Literal, Union
 import re
+import time
 import requests
 
 import unfurl
@@ -39,16 +40,31 @@ atproto_edge = {
 
 tid_re = re.compile(r'[2-7a-z]{13}')
 
+# A TID is a 64-bit integer whose top bit is always 0. In base32-sortable, the first
+# character carries the top five bits, so it must be one of the first 16 characters of
+# the alphabet. Ref: https://atproto.com/specs/tid
+TID_FIRST_CHARS = '234567abcdefghij'
+
+# A bare value (no bsky.app URL around it) is only taken as a TID when its timestamp is
+# no more than this far in the future. Any 13-letter word starting with a-j is a
+# well-formed TID, and decodes to a date after the year 2250.
+BARE_TID_MAX_FUTURE_US = 366 * 24 * 60 * 60 * 1_000_000
+
 # Create a mapping from "base32-sortable" alphabet to standard base32 alphabet
 BASE32_SORTABLE_ALPHABET = "234567abcdefghijklmnopqrstuvwxyz"
 STANDARD_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 BASE32_SORTABLE_TRANS = str.maketrans(BASE32_SORTABLE_ALPHABET, STANDARD_ALPHABET)
 
 
-def parse_bluesky_tid(unfurl: unfurl.core.Unfurl, node: unfurl.core.Unfurl.Node) -> None:
+def parse_bluesky_tid(unfurl: unfurl.core.Unfurl, node: unfurl.core.Unfurl.Node, bare: bool = False) -> None:
+    """Decode a TID's timestamp, if node.value is a TID.
+
+    `bare` means nothing but the value's shape suggests it is a TID, so a timestamp too
+    far in the future is taken as a sign that it is not one.
+    """
     # Ref: https://atproto.com/specs/record-key#record-key-type-tid
-    assert tid_re.fullmatch(node.value), "Bluesky TID is not in the expected format (base32-sortable)"
-    assert not ord(node.value[0]) & 0x40, "Bluesky TID high bit is set; it must be 0"
+    if not tid_re.fullmatch(node.value) or node.value[0] not in TID_FIRST_CHARS:
+        return
 
     # Translate the base32-sortable string to standard base32, then decode it to 8 raw bytes
     translated_str = node.value.translate(BASE32_SORTABLE_TRANS)
@@ -57,6 +73,9 @@ def parse_bluesky_tid(unfurl: unfurl.core.Unfurl, node: unfurl.core.Unfurl.Node)
     # The first bit is 0, then the next 53 bits are the timestamp (microseconds since the UNIX epoch).
     # The last 10 are a random "clock identifier", so shift those out to get the timestamp.
     timestamp = int.from_bytes(decoded_bytes, byteorder="big") >> 9
+
+    if bare and timestamp > time.time() * 1_000_000 + BARE_TID_MAX_FUTURE_US:
+        return
 
     unfurl.add_to_queue(
         data_type='epoch-microseconds', key=None, value=timestamp, label=f'TID Timestamp: {timestamp}',
@@ -134,7 +153,7 @@ def run(unfurl: unfurl.core.Unfurl, node: unfurl.core.Unfurl.Node) -> None:
     # This case covers someone parsing just an ID or handle, not a full URL.
     elif node.node_id == 1:
         if re.fullmatch(tid_re, node.value):
-            parse_bluesky_tid(unfurl, node)
+            parse_bluesky_tid(unfurl, node, bare=True)
         elif node.value.endswith('.bsky.social'):
             did = resolve_bsky_handle_to_did(unfurl, node.value)
             if did and isinstance(did, str):
