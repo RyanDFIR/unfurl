@@ -11,6 +11,7 @@ __all__ = [
     "parse_dns",
     "parse_domain",
     "parse_dropbox",
+    "parse_egress",
     "parse_etag",
     "parse_facebook",
     "parse_duckduckgo",
