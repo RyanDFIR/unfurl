@@ -691,6 +691,13 @@ class Unfurl:
                 f'{repeated_ancestor.node_id} ({item["data_type"]})')
             return
 
+        # A descriptor is a parser's explanation of its parent, not data from the URL, so
+        # nothing parses it further. Without this, the generic parsers treat its text as
+        # input: a descriptor holding a URL gets unfurled, one holding %xx escapes gets an
+        # unquoted copy, and one holding random hex gets read as protobuf or a timestamp.
+        if item['data_type'] == 'descriptor':
+            return
+
         self.run_plugins(self.nodes[node_id])
 
     def parse_queue(self):
