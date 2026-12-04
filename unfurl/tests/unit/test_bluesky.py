@@ -92,6 +92,35 @@ class TestBlueskyTids(unittest.TestCase):
         self.assertEqual([], calls)
         self.assertEqual([], get_nodes_by_type(test, 'did.plc'))
 
+    def unfurl_without_errors(self, value):
+        """Unfurl `value`, failing the test if any parser logs an error."""
+        test = Unfurl(remote_lookups=False)
+        test.add_to_queue(data_type='url', key=None, value=value)
+        with self.assertNoLogs('unfurl', level='ERROR'):
+            test.parse_queue()
+        return test
+
+    def tid_nodes(self, test):
+        return [n for n in get_nodes_by_type(test, 'epoch-microseconds')
+                if 'timestamp identifiers' in (n.hover or '')]
+
+    def test_bare_word_with_top_bit_set_is_not_a_tid(self):
+        """13 letters from the TID alphabet, but 's' puts the top bit at 1."""
+
+        test = self.unfurl_without_errors('somethingelse')
+        self.assertEqual([], self.tid_nodes(test))
+
+    def test_bare_word_decoding_to_the_far_future_is_not_a_tid(self):
+        """A well-formed TID shape starting with a-j decodes to after the year 2250."""
+
+        test = self.unfurl_without_errors('breakfastclub')
+        self.assertEqual([], self.tid_nodes(test))
+
+    def test_post_id_with_top_bit_set_is_not_a_tid(self):
+        test = self.unfurl_without_errors(
+            'https://bsky.app/profile/jay.bsky.team/post/zzzzzzzzzzzzz')
+        self.assertEqual([], self.tid_nodes(test))
+
 
 class TestBlueskyRemoteLookups(unittest.TestCase):
     """The handle -> DID -> audit log chain, which nothing covered before."""
