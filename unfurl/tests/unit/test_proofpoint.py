@@ -62,6 +62,12 @@ def _child_values(test, parent):
     return [n.value for n in test.nodes.values() if n.parent_id == parent.node_id]
 
 
+def _partial(test):
+    """The partially decoded (damaged) v3 results, in order."""
+    return [n for n in _pp_nodes(test)
+            if n.data_type == 'descriptor' and (n.label or '').startswith('Partially decoded URL')]
+
+
 def _labels(test):
     return [n.label or n.value for n in _pp_nodes(test)]
 
@@ -122,6 +128,15 @@ class TestProofpointV2(unittest.TestCase):
     def test_urldefense_com_v2(self):
         test = _run('https://urldefense.com/v2/url?u=https-3A__example.com_&d=DwMFaQ&c=AAAA')
         self.assertEqual(['https://example.com/'], [n.value for n in _decoded(test)])
+
+    def test_fragment_pairs_are_not_proofpoint_fields(self):
+        # parse_url splits a fragment into pairs too, but only the query is Proofpoint's.
+        test = _run('https://urldefense.proofpoint.com/v2/url?u=https-3A__example.com_&d=DwMFaQ'
+                    '#u=https-3A__other.example_&c=AAAA')
+        self.assertEqual(['https://example.com/'], [n.value for n in _decoded(test)])
+        fragment_c = next(n for n in test.nodes.values()
+                          if n.data_type == 'url.query.pair' and n.key == 'c')
+        self.assertNotIn('Suspected Proofpoint customer ID', _child_values(test, fragment_c))
 
     def test_other_hosts_are_ignored(self):
         test = _run('https://example.com/v2/url?u=https-3A__example.org_&d=DwMFaQ&c=AAAA')
@@ -224,16 +239,48 @@ class TestProofpointV3(unittest.TestCase):
 
     def test_too_many_tokens_is_reported(self):
         test = _run(_v3('https://example.com/a*b*c', b'%'))
-        decoded = _decoded(test)
-        self.assertEqual(['https://example.com/a%b*c'], [n.value for n in decoded])
-        self.assertIn('did not match', decoded[0].hover)
+        self.assertEqual([], _decoded(test))
+        partial = _partial(test)
+        self.assertEqual(['https://example.com/a%b*c'], [n.value for n in partial])
+        self.assertIn('did not match', partial[0].hover)
+
+    def test_unused_replacement_bytes_are_reported(self):
+        # The trailer holds a "%", but the URL has no "*" token for it.
+        test = _run(_v3('https://example.com/', b'%'))
+        self.assertEqual([], _decoded(test))
+        partial = _partial(test)
+        self.assertEqual(['https://example.com/'], [n.value for n in partial])
+        self.assertIn('trailer holds replaced bytes', partial[0].hover.replace('<br>', ' '))
 
     def test_truncated_link_without_trailer(self):
         test = _run('https://urldefense.com/v3/__https://example.com/a*b')
-        decoded = _decoded(test)
-        self.assertEqual(['https://example.com/a*b'], [n.value for n in decoded])
-        self.assertIn('could not be decoded', decoded[0].hover)
-        self.assertIn('truncated', decoded[0].hover)
+        self.assertEqual([], _decoded(test))
+        partial = _partial(test)
+        self.assertEqual(['https://example.com/a*b'], [n.value for n in partial])
+        self.assertIn('could not be decoded', partial[0].hover)
+        self.assertIn('truncated', partial[0].hover)
+
+    def test_damaged_result_is_not_unfurled(self):
+        # A damaged result is a descriptor, so nothing (such as a short-link
+        # expander) treats it as a URL.
+        test = _run('https://urldefense.com/v3/__https://bit.ly/abc*d')
+        partial = _partial(test)
+        self.assertEqual(['https://bit.ly/abc*d'], [n.value for n in partial])
+        self.assertEqual([], _child_values(test, partial[0]))
+        self.assertFalse(any(n.data_type == 'url' and n.value == 'https://bit.ly/abc*d'
+                             for n in test.nodes.values()))
+
+    def test_trailer_ending_after_first_bang_is_flagged(self):
+        test = _run('https://urldefense.com/v3/__https://example.com/page__;!')
+        self.assertEqual(['https://example.com/page'], [n.value for n in _decoded(test)])
+        self.assertIn('v3 link has no closing "$"', _labels(test))
+
+    def test_many_repeated_prefixes_without_trailer(self):
+        # Anchored matching keeps this linear; search() from each "/v3/__" was not.
+        url = 'https://urldefense.com' + '/v3/__' * 4000
+        test = _run(url)
+        self.assertIn('Proofpoint URL Defense link (v3)', _labels(test))
+        self.assertEqual(1, len(_partial(test)))
 
     def test_urldefense_us(self):
         test = _run(_v3('https://example.com/').replace('urldefense.com', 'urldefense.us'))

@@ -109,6 +109,10 @@ V1_FIELDS = {
         'SHA-256 digest).'),
 }
 
+DAMAGED_NOTE = (
+    'Because the link could not be decoded completely, this value is shown for '
+    'reference only and is not unfurled further.')
+
 VERSION_HOVER = {
     'v1': 'The oldest URL Defense format. The original URL is in <code>u</code>, '
           'percent-encoded as usual.',
@@ -163,18 +167,19 @@ def _key(raw_key):
     return raw_key[4:] if raw_key.startswith('amp;') else raw_key
 
 
-def _add_steps(unfurl, parent_id, steps):
+def _add_steps(unfurl, parent_id, steps, final_type='url'):
     """Queue the decoding steps, in order, as children of the encoded value.
 
     Every step but the last is a numbered descriptor (so nothing else parses a
-    half-decoded value); the last is a 'url' node, so the result is unfurled further.
+    half-decoded value). The last is a 'url' node, so the result is unfurled further,
+    unless final_type says otherwise (a damaged result is left as a descriptor).
     """
     for i, (label, value, hover) in enumerate(steps, start=1):
         last = i == len(steps)
         if not last and len(steps) > 1:
             label = f'Step {i}: {label}'
         unfurl.add_to_queue(
-            data_type='url' if last else 'descriptor', key=None, value=value,
+            data_type=final_type if last else 'descriptor', key=None, value=value,
             label=f'{label}: {value}', hover=hover,
             parent_id=parent_id, incoming_edge_config=proofpoint_edge)
 
@@ -277,6 +282,12 @@ def _v3_trailer_fields(unfurl, node, enc, replacements, rest):
     rest = re.sub('%21', '!', rest, flags=re.IGNORECASE)
     end = re.search(r'\$|%24', rest, flags=re.IGNORECASE)
     trailer = rest[:end.start()] if end else rest
+    if not end:
+        unfurl.add_to_queue(
+            data_type='descriptor', key=None, value='v3 link has no closing "$"',
+            hover='A complete v3 link ends with "<code>$</code>". This copy may be '
+                  'truncated.',
+            parent_id=node.node_id, incoming_edge_config=proofpoint_edge)
     fields = trailer.split('!')
     if len(fields) < 2:
         return
@@ -305,12 +316,6 @@ def _v3_trailer_fields(unfurl, node, enc, replacements, rest):
                   'with a signature. Its length varies, as an encrypted email address '
                   'would.',
             parent_id=node.node_id, incoming_edge_config=proofpoint_edge)
-    if not end:
-        unfurl.add_to_queue(
-            data_type='descriptor', key=None, value='v3 link has no closing "$"',
-            hover='A complete v3 link ends with "<code>$</code>". This copy may be '
-                  'truncated.',
-            parent_id=node.node_id, incoming_edge_config=proofpoint_edge)
 
 
 def _decode_replacements(enc):
@@ -324,26 +329,50 @@ def _decode_replacements(enc):
 
 
 def _token_step(text, replacements):
-    """The (label, value, hover) step that fills in the "*" tokens."""
+    """The (label, value, hover) step that fills in the "*" tokens, and a problem
+    message (or None) if the tokens and the replaced bytes did not match."""
     restored, token_problem = _replace_tokens(text, replacements)
     hover = ('Each "<code>*</code>" stands for the next replaced byte, and '
              '"<code>**</code>" plus a letter or digit for a run of them (2 for '
              '"<code>A</code>", 3 for "<code>B</code>", and so on). ' + DECODER_NOTE)
     if token_problem:
-        hover += f'<br><br><b>The tokens did not match the replaced characters.</b> {token_problem}'
+        token_problem = f'<b>The tokens did not match the replaced characters.</b> {token_problem}'
     invisible = sorted({f'U+{ord(c):04X}' for c in restored
                         if unicodedata.category(c) in ('Cf', 'Cc')})
     if invisible:
         hover += ('<br><br><b>The restored URL contains invisible characters</b> '
                   f'({", ".join(invisible)}). They can hide a different domain '
                   'or path from someone reading the link.')
-    return 'Replaced characters restored', restored, hover
+    return ('Replaced characters restored', restored, hover), token_problem
+
+
+def _v3_token_problems(steps, replacements):
+    """Fill in the "*" tokens of the last step, adding a step if there are any.
+
+    Returns a list of problems: tokens with no replaced bytes to fill them, tokens
+    and bytes that do not match, or replaced bytes with no tokens to put them in.
+    """
+    current = steps[-1][1]
+    if '*' in current:
+        if replacements is None:
+            return ['The replaced characters are missing or could not be decoded, so '
+                    'the "<code>*</code>" tokens are left as they are.']
+        step, token_problem = _token_step(current, replacements)
+        steps.append(step)
+        return [token_problem] if token_problem else []
+    if replacements:
+        return ['<b>The tokens did not match the replaced characters.</b> The trailer '
+                'holds replaced bytes, but the URL has no "<code>*</code>" tokens to '
+                'put them in.']
+    return []
 
 
 def _decode_v3(unfurl, node, path_start):
     """Recover the original URL from a v3 link, one step per node."""
     value = node.value
-    match = V3_RE.search(value, path_start)
+    # path_start is where "/v3/__" starts, and V3_RE starts with it, so anchor there.
+    # (search() would retry from every later "/v3/__", which is quadratic.)
+    match = V3_RE.match(value, path_start)
     if match:
         wrapped = match.group('url')
         enc = match.group('enc')
@@ -369,22 +398,21 @@ def _decode_v3(unfurl, node, path_start):
             'Proofpoint\'s decoder restores it.'))
 
     replacements = _decode_replacements(enc)
-    problem = None
-    if '*' in steps[-1][1]:
-        if replacements is None:
-            problem = ('The replaced characters are missing or could not be decoded, so '
-                       'the "<code>*</code>" tokens are left as they are.')
-        else:
-            steps.append(_token_step(steps[-1][1], replacements))
-
-    label, last_value, hover = steps[-1]
-    if problem:
-        hover = f'{hover}<br><br>{problem}'
+    problems = _v3_token_problems(steps, replacements)
     if not match:
-        hover += ('<br><br>The v3 link has no "<code>__;</code>" trailer, so it may be '
-                  'truncated.')
-    steps[-1] = ('Original URL (decoded from URL Defense v3)', last_value, hover)
-    _add_steps(unfurl, node.node_id, steps)
+        problems.append('The v3 link has no "<code>__;</code>" trailer, so it may be '
+                        'truncated.')
+
+    _, last_value, hover = steps[-1]
+    if problems:
+        # A damaged result is shown, but as a descriptor: it is not a URL Proofpoint
+        # wrapped, so it must not be unfurled (or expanded as a short link) as one.
+        hover = '<br><br>'.join([hover, *problems, DAMAGED_NOTE])
+        steps[-1] = ('Partially decoded URL (URL Defense v3, damaged)', last_value, hover)
+        _add_steps(unfurl, node.node_id, steps, final_type='descriptor')
+    else:
+        steps[-1] = ('Original URL (decoded from URL Defense v3)', last_value, hover)
+        _add_steps(unfurl, node.node_id, steps)
 
     if match:
         _v3_trailer_fields(unfurl, node, enc, replacements, match.group('rest'))
@@ -415,6 +443,11 @@ def _url_node(unfurl, node):
 
 
 def _query_pair(unfurl, node):
+    # parse_url also splits a fragment into url.query.pair nodes. Only the query
+    # reaches Proofpoint, so leave pairs from a fragment alone.
+    parents = unfurl.get_predecessor_node(node) or []
+    if not any(p.data_type == 'url.query' for p in parents):
+        return
     if not any(unfurl.preceding_domain_matches(node, d) for d in PROOFPOINT_DOMAINS):
         return
     version = _version(unfurl.find_preceding_path(node))
