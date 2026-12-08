@@ -46,6 +46,7 @@ __all__ = [
     "parse_timeflake",
     "parse_timestamp",
     "parse_trackers",
+    "parse_trendmicro",
     "parse_twitter",
     "parse_ulid",
     "parse_url",
