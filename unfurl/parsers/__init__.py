@@ -15,6 +15,7 @@ __all__ = [
     "parse_etag",
     "parse_facebook",
     "parse_duckduckgo",
+    "parse_edgepilot",
     "parse_fernet",
     "parse_firebase",
     "parse_gmail",

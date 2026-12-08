@@ -15,7 +15,7 @@
 import re
 import uuid
 
-from unfurl.parsers import parse_chatgpt, parse_kimi, parse_notion, parse_timeflake
+from unfurl.parsers import parse_chatgpt, parse_edgepilot, parse_kimi, parse_notion, parse_timeflake
 
 uuid_edge = {
     'color': {
@@ -52,7 +52,8 @@ def run(unfurl, node):
         # by that vendor's parser instead. So is a value that cannot be an RFC UUID but starts with
         # a plausible time (a Timeflake or ULID in UUID form).
         if (parse_chatgpt.claims_uuid(unfurl, node) or parse_notion.claims_uuid(unfurl, node)
-                or parse_kimi.claims_uuid(unfurl, node) or parse_timeflake.claims_uuid(unfurl, node)):
+                or parse_kimi.claims_uuid(unfurl, node) or parse_timeflake.claims_uuid(unfurl, node)
+                or parse_edgepilot.claims_uuid(unfurl, node)):
             return
 
         u = uuid.UUID(node.value)
