@@ -88,8 +88,12 @@ def _b64decode_text(value):
 
 
 def _host_of(url):
+    # A bare host ("example.com/path") gets a "//" so urlsplit reads it as the host; a
+    # full or scheme-relative ("//example.com/path") URL is parsed as it is.
+    if '://' not in url and not url.startswith('//'):
+        url = f'//{url}'
     try:
-        return (urllib.parse.urlsplit(url if '://' in url else f'//{url}').hostname or '').lower()
+        return (urllib.parse.urlsplit(url).hostname or '').lower()
     except ValueError:
         return ''
 
@@ -106,13 +110,25 @@ def _check_domain(unfurl, node):
     query = _parent_query(unfurl, node)
     if not query:
         return
-    params = dict(urllib.parse.parse_qsl(query.replace('&amp;', '&'), keep_blank_values=True))
-    decoded = _b64decode_text(params.get('u', ''))
+    pairs = urllib.parse.parse_qsl(query.replace('&amp;', '&'), keep_blank_values=True)
+    destinations = [value for key, value in pairs if key in ('u', 'amp;u')]
+    if len(destinations) > 1:
+        unfurl.add_to_queue(
+            data_type='descriptor', key=None,
+            value=f'Not checked against u: the link has {len(destinations)} u values',
+            hover='<code>d</code> is normally the domain of the URL in <code>u</code>, but this '
+                  'link carries <code>u</code> more than once, so there is no single original '
+                  'link to compare it with. Each <code>u</code> value is unfurled separately.',
+            parent_id=node.node_id, incoming_edge_config=sophos_edge)
+        return
+    decoded = _b64decode_text(destinations[0]) if destinations else None
     if not decoded:
         return
+    # An email link has no host to compare (d is then the email address).
+    if decoded.lower().startswith('mailto:'):
+        return
     host = _host_of(decoded)
-    # For a mailto: link, d is the email address.
-    domain = node.value.lower().rsplit('@', 1)[-1]
+    domain = node.value.lower()
     if not host:
         return
     if host == domain or host.endswith('.' + domain):

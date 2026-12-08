@@ -85,10 +85,27 @@ class TestSophos(unittest.TestCase):
         self.assertFalse(any(str(v).startswith('Does not match the original link')
                              for v in _child_values(test, _pair(test, 'd'))))
 
+    def _flags(self, test):
+        return [str(v) for v in _child_values(test, _pair(test, 'd'))
+                if str(v).startswith(('Does not match the original link', 'Not checked against u'))]
+
     def test_mailto_domain_is_not_flagged(self):
         test = _run(self._url(d='info@example.com', destination='mailto:info@example.com'))
-        self.assertFalse(any(str(v).startswith('Does not match the original link')
-                             for v in _child_values(test, _pair(test, 'd'))))
+        self.assertEqual([], self._flags(test))
+
+    def test_escaped_mailto_is_not_flagged(self):
+        # No literal "@" in the decoded link, so no host can match by accident.
+        test = _run(self._url(d='info@example.com', destination='mailto:info%40example.com'))
+        self.assertEqual([], self._flags(test))
+
+    def test_scheme_relative_destination_keeps_its_host(self):
+        test = _run(self._url(d='example.com', destination='//other.example.org/path'))
+        self.assertEqual(['Does not match the original link\'s host (other.example.org)'], self._flags(test))
+
+    def test_repeated_destination_is_not_compared(self):
+        url = self._url() + '&u=' + urllib.parse.quote(_b64('https://other.example.org/'))
+        test = _run(url)
+        self.assertEqual(['Not checked against u: the link has 2 u values'], self._flags(test))
 
     def test_older_recipient_email(self):
         url = ('https://us-east-2.protection.sophos.com/?d=example.com&u=' + _b64('https://example.com/')
