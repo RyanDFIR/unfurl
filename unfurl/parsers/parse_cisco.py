@@ -29,7 +29,12 @@
 #   http://secure-web.cisco.com/auth=<token>&url=http%3A%2F%2Fexample.com%2F
 #
 # Some copies of either form have the original link inserted without escaping. Its
-# "?" then starts the rewritten URL's query, so that query belongs to the original link.
+# "?" then starts the rewritten URL's query, and its "#" the rewritten URL's fragment,
+# so both belong to the original link.
+#
+# The parser matches only the host and path shape. It does not verify the token or
+# contact Cisco, so its output says a URL matches the format, and calls the destination
+# recovered text, rather than claiming Cisco issued the link.
 #
 # References:
 #   Understand the URL Defang and Redirect Actions (Cisco, with example rewritten URLs):
@@ -70,16 +75,19 @@ ENCODED_START_RE = re.compile(r'^(?:https?|ftp)%3A', re.IGNORECASE)
 RAW_START_RE = re.compile(r'^(?:https?|ftp)://', re.IGNORECASE)
 
 REWRITE_HOVER = (
-    'This link was rewritten by <b>Cisco Secure Email</b> (formerly IronPort), so that a '
-    'click goes through the Cisco Security Proxy at <code>secure-web.cisco.com</code>, '
-    'which checks the destination at click time and blocks it if it is found to be '
-    'malicious. Cisco rewrites links whose reputation is unknown or poor, or that match '
-    'an administrator\'s policy, so a rewritten link is not by itself a verdict.')
+    'This URL matches the format <b>Cisco Secure Email</b> (formerly IronPort) uses when '
+    'it rewrites links in email, so that a click goes through the Cisco Security Proxy at '
+    '<code>secure-web.cisco.com</code>, which checks the destination at click time and '
+    'blocks it if it is found to be malicious.<br><br>'
+    'Unfurl recognizes the format from the host and path shape only. It does not verify '
+    'the token or contact Cisco, so this does not show that Cisco issued the link. Cisco '
+    'rewrites links whose reputation is unknown or poor, or that match an '
+    'administrator\'s policy, so a rewritten link is not by itself a verdict.')
 
 TOKEN_HOVER = (
-    'Opaque value added by Cisco when the link was rewritten. Cisco does not document '
-    'it, and its own examples show the same original link getting a different token in '
-    'different messages.<br><br>'
+    'Opaque value in the place where Cisco\'s rewritten links carry a token. Cisco does '
+    'not document it, and its own examples show the same original link getting a '
+    'different token in different messages. Unfurl does not verify it.<br><br>'
     'Observed: it always starts with "<code>1</code>", followed by base64url characters '
     'that decode to a whole number of 16-byte blocks (every one of over 1,600 real tokens '
     'examined), as a block cipher such as AES would produce. Its length does not track '
@@ -88,10 +96,11 @@ TOKEN_HOVER = (
     'rewrote the link. It cannot be decoded without Cisco\'s key.')
 
 AUTH_TOKEN_HOVER = (
-    'Opaque value in the older form of Cisco\'s rewritten links. Cisco does not document '
-    'it. Observed: it always starts with "<code>11</code>" and is usually 30 base64url '
-    'characters long (a few are about 280). Suspected: a signature or encrypted value '
-    'that lets the Cisco Security Proxy check the link was not altered.')
+    'Opaque value in the place where the older form of Cisco\'s rewritten links carries a '
+    'token. Cisco does not document it, and Unfurl does not verify it. Observed: it '
+    'always starts with "<code>11</code>" and is usually 30 base64url characters long '
+    '(a few are about 280). Suspected: a signature or encrypted value that lets the '
+    'Cisco Security Proxy check the link was not altered.')
 
 
 def _token_block_note(token):
@@ -150,54 +159,64 @@ def _original_is_unescaped(original):
     return bool(original) and bool(RAW_START_RE.match(original))
 
 
-def _emit_original(unfurl, node, form, original, wrapper_query):
-    """Add the original link as a child of the url.path node."""
+def _emit_original(unfurl, node, form, original, wrapper_query, wrapper_fragment):
+    """Add the destination carried in the path as a child of the url.path node.
+
+    A recognized destination is a 'url' node, so it is unfurled further. Text that is not
+    a usable URL is a 'descriptor', which is display-only: as a 'string', parse_url would
+    turn text such as "//example.com/path" back into a 'url'."""
     if not original:
         return
 
     where = ('after <code>url=</code>' if form == 'auth' else 'after the token')
+    recovered = (f'This is text recovered from the path {where}, where Cisco\'s format '
+                 f'keeps the original link from the email. Without Cisco it cannot be '
+                 f'checked that this is what the email linked to.')
 
     if ENCODED_START_RE.match(original):
+        # Cisco escapes "#" inside the encoded link (seen as "%23"), so a fragment on the
+        # rewritten URL is not part of it and is left where it is.
         decoded = urllib.parse.unquote(original)
-        hover = (f'The original link from the email, which Cisco kept percent-encoded in '
-                 f'the path {where}. This is that text with its %xx escapes decoded once. '
-                 f'As written in the path:<br><code>{html.escape(original)}</code>')
-        label = f'Original URL (percent-decoded): {decoded}'
+        hover = (f'{recovered} It is percent-encoded there; this is that text with its %xx '
+                 f'escapes decoded once. As written in the path:'
+                 f'<br><code>{html.escape(original)}</code>')
+        label = f'Recovered destination (percent-decoded): {decoded}'
         value = decoded
     elif _original_is_unescaped(original):
         value = original
-        hover = (f'The original link from the email, {where} in the path. It is not '
-                 f'percent-encoded here, as it is in most rewritten links.')
-        if wrapper_query:
-            value = f'{original}?{wrapper_query}'
-            hover += (' Because it was not escaped, its query string was split off as the '
-                      'query of the Cisco URL; this value joins the two back together '
-                      '(path part, then "<code>?</code>", then the Cisco URL\'s query).')
-        label = f'Original URL: {value}'
+        hover = f'{recovered} It is not percent-encoded there, as it is in most rewritten links.'
+        if wrapper_query or wrapper_fragment:
+            value += f'?{wrapper_query}' if wrapper_query else ''
+            value += f'#{wrapper_fragment}' if wrapper_fragment else ''
+            hover += (' Because it was not escaped, its query string and fragment were split '
+                      'off as the query and fragment of the rewritten URL; this value joins '
+                      'them back on (path part, then "<code>?</code>" and the query, then '
+                      '"<code>#</code>" and the fragment, as present).')
+        label = f'Recovered destination: {value}'
     else:
         # Not a recognizable URL start (one real example has "l236:" before the scheme,
         # another has "*" in place of "%"). Show it, decoded if it has escapes, but don't
         # claim it is a URL.
         decoded = urllib.parse.unquote(original)
-        hover = (f'The text {where} in the path, where Cisco keeps the original link. It '
-                 f'does not start with a URL scheme, so it may have been altered.')
+        hover = f'{recovered} It does not start with a URL scheme, so it may have been altered.'
         if decoded != original:
             hover += f' Shown with %xx escapes decoded; as written:<br><code>{html.escape(original)}</code>'
         unfurl.add_to_queue(
-            data_type='string', key=None, value=decoded,
-            label=f'Original link text: {decoded}', hover=hover,
+            data_type='descriptor', key=None, value=decoded,
+            label=f'Destination text (not a URL): {decoded}', hover=hover,
             parent_id=node.node_id, incoming_edge_config=cisco_edge)
         return
 
     try:
-        has_host = bool(urllib.parse.urlsplit(value).netloc)
+        has_host = bool(urllib.parse.urlsplit(value).hostname)
     except ValueError:
         has_host = False
     if not has_host:
-        # A copy cut short (e.g. just "http%3A"): show what is there, but not as a URL.
+        # A copy cut short (e.g. just "http%3A", or "https://user@"): show what is there,
+        # but not as a URL.
         unfurl.add_to_queue(
-            data_type='string', key=None, value=value,
-            label=f'Original link text (incomplete): {value}',
+            data_type='descriptor', key=None, value=value,
+            label=f'Destination text (incomplete): {value}',
             hover=hover + '<br><br>It has no host, so the rewritten link was probably cut '
                           'short when it was copied or captured.',
             parent_id=node.node_id, incoming_edge_config=cisco_edge)
@@ -219,7 +238,7 @@ def _handle_path(unfurl, node):
     form, token, original = parts
 
     unfurl.add_to_queue(
-        data_type='descriptor', key=None, value='Cisco Secure Email rewritten link',
+        data_type='descriptor', key=None, value='Matches Cisco Secure Email rewritten link format',
         hover=REWRITE_HOVER + ('<br><br>This is the older form of the rewritten link, '
                                '<code>/auth=&lt;token&gt;&amp;url=&lt;original link&gt;</code>.'
                                if form == 'auth' else ''),
@@ -229,11 +248,12 @@ def _handle_path(unfurl, node):
         # The current form's token is already its own path segment node; this one is not.
         unfurl.add_to_queue(
             data_type='string', key='auth', value=token,
-            label=f'Cisco rewrite token (auth): {token}', hover=AUTH_TOKEN_HOVER,
+            label=f'Cisco-format token (auth): {token}', hover=AUTH_TOKEN_HOVER,
             parent_id=node.node_id, incoming_edge_config=cisco_edge)
 
-    wrapper_query = urllib.parse.urlsplit(parent.value).query if parent else ''
-    _emit_original(unfurl, node, form, original, wrapper_query)
+    wrapper = urllib.parse.urlsplit(parent.value) if parent else None
+    _emit_original(unfurl, node, form, original,
+                   wrapper.query if wrapper else '', wrapper.fragment if wrapper else '')
 
 
 def _handle_token_segment(unfurl, node):
@@ -252,28 +272,29 @@ def _handle_token_segment(unfurl, node):
     if note:
         hover += '<br><br>' + note
     unfurl.add_to_queue(
-        data_type='descriptor', key=None, value='Cisco rewrite token', hover=hover,
+        data_type='descriptor', key=None, value='Token (Cisco rewrite format)', hover=hover,
         parent_id=node.node_id, incoming_edge_config=cisco_edge)
 
 
-def _handle_query(unfurl, node):
-    """Mark the query of a rewritten link whose original link was not escaped: it is the
-    original link's query, not something Cisco added."""
+def _handle_query_or_fragment(unfurl, node):
+    """Mark the query or fragment of a rewritten link whose destination was not escaped:
+    it belongs to that destination, not to the rewritten URL."""
     parent = _parent_url(unfurl, node)
     if not parent:
         return
     parts = _split_rewritten(urllib.parse.urlsplit(parent.value).path)
     if not parts or not _original_is_unescaped(parts[2]):
         return
+    part = 'query string' if node.data_type == 'url.query' else 'fragment'
     unfurl.add_to_queue(
-        data_type='descriptor', key=None, value='Part of the original URL (not a Cisco parameter)',
-        hover='The original link in the path was not percent-encoded, so its query string '
-              'became the query of the Cisco URL. See the original URL node under the path.',
+        data_type='descriptor', key=None, value='Part of the recovered destination (not a Cisco parameter)',
+        hover=f'The destination in the path was not percent-encoded, so its {part} became the '
+              f'{part} of the rewritten URL. See the recovered destination under the path.',
         parent_id=node.node_id, incoming_edge_config=cisco_edge)
 
 
 def run(unfurl, node):
-    if node.data_type not in ('url.path', 'url.path.segment', 'url.query'):
+    if node.data_type not in ('url.path', 'url.path.segment', 'url.query', 'url.fragment'):
         return
     if not isinstance(node.value, str):
         return
@@ -288,4 +309,4 @@ def run(unfurl, node):
     if node.data_type == 'url.path':
         _handle_path(unfurl, node)
     else:
-        _handle_query(unfurl, node)
+        _handle_query_or_fragment(unfurl, node)
