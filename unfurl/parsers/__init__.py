@@ -6,6 +6,7 @@ __all__ = [
     "parse_brave",
     "parse_bluesky",
     "parse_chatgpt",
+    "parse_cisco",
     "parse_compressed",
     "parse_discord",
     "parse_dns",
