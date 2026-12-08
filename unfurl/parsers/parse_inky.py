@@ -35,6 +35,8 @@ import json
 import re
 import zlib
 
+from unfurl import utils
+
 inky_edge = {
     'color': {
         'color': '#00A3E0'
@@ -45,9 +47,13 @@ inky_edge = {
 
 INKY_DOMAIN = 'inky.com'
 
-# team / recipient mailbox / 32 hex / Unix seconds (with a fraction)
-KEY_RE = re.compile(r'^(?P<team>[^/\s]+)/(?P<mailbox>[^/\s]+@[^/\s]+)/(?P<hash>[0-9a-f]{32})/'
-                    r'(?P<seconds>\d{9,10})(?:\.\d+)?$')
+# A message key is "team / recipient mailbox / 32 hex / Unix seconds[.fraction]".
+# It is split on "/" and each part checked on its own, rather than matched with
+# one regex: a pattern whose mailbox part may repeat "@" backtracks badly on
+# long hostile input.
+MAX_KEY_LENGTH = 512
+HASH_RE = re.compile(r'[0-9a-f]{32}')
+SECONDS_RE = re.compile(r'(\d{9,10})(?:\.\d+)?')
 
 QUERY_FIELDS = {
     'domain': (
@@ -56,7 +62,8 @@ QUERY_FIELDS = {
         'token). It is what the INKY warning page shows.'),
     't': (
         'INKY link token',
-        'Signed data about the link and the email it came from. It is decoded below.'),
+        'Data about the link and the email it came from, decoded below. INKY signs it, but '
+        'Unfurl does not check the signature, so treat the decoded fields as unverified.'),
     'id': (
         'INKY message key',
         'Base64 of a key naming the INKY team, the recipient mailbox, a message hash and a '
@@ -106,7 +113,9 @@ def _decode_h_token(unfurl, node):
         return
     payload = parts[1]
     try:
-        text = zlib.decompress(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4))).decode('utf-8')
+        # safe_decompress caps the output size, so a small token can't inflate to a huge one.
+        raw = utils.safe_decompress(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+        text = raw.decode('utf-8')
         json.loads(text)
     except (binascii.Error, ValueError, zlib.error, UnicodeDecodeError):
         return
@@ -118,27 +127,50 @@ def _decode_h_token(unfurl, node):
         parent_id=node.node_id, incoming_edge_config=inky_edge)
     if len(parts) >= 3 and parts[2]:
         _descriptor(unfurl, node, f'Token signature: {parts[2]}',
-                    'The third part of the token. It decodes to a DER-encoded ECDSA signature '
-                    '(it starts with <code>MEQC</code>, <code>MEUC</code> or <code>MEYC</code>), '
-                    'which stops the token being altered.')
+                    'The third part of the token. On real tokens it decodes to a DER-encoded ECDSA '
+                    'signature (it starts with <code>MEQC</code>, <code>MEUC</code> or '
+                    '<code>MEYC</code>). <b>Unfurl does not verify it</b>, so the decoded payload '
+                    'above may have been altered or made up by whoever supplied this URL.')
+
+
+def parse_key(value):
+    """Split an INKY message key into (team, mailbox, hash, seconds), or return None."""
+    if len(value) > MAX_KEY_LENGTH:
+        return None
+    parts = value.split('/')
+    if len(parts) != 4:
+        return None
+    team, mailbox, message_hash, seconds = parts
+    if not team or any(ch.isspace() for ch in team):
+        return None
+    local, at, domain = mailbox.rpartition('@')
+    if not at or not local or not domain or any(ch.isspace() for ch in mailbox):
+        return None
+    if not HASH_RE.fullmatch(message_hash):
+        return None
+    m = SECONDS_RE.fullmatch(seconds)
+    if not m:
+        return None
+    return team, mailbox, message_hash, m.group(1)
 
 
 def _split_key(unfurl, node):
-    m = KEY_RE.match(node.value)
-    if not m:
+    parsed = parse_key(node.value)
+    if not parsed:
         return
-    _descriptor(unfurl, node, f'INKY team: {m.group("team")}',
+    team, mailbox, message_hash, seconds = parsed
+    _descriptor(unfurl, node, f'INKY team: {team}',
                 'The INKY customer (team) the recipient belongs to.')
     unfurl.add_to_queue(
-        data_type='string', key=None, value=m.group('mailbox'),
-        label=f'Recipient mailbox: {m.group("mailbox")}',
+        data_type='string', key=None, value=mailbox,
+        label=f'Recipient mailbox: {mailbox}',
         hover='The protected mailbox that received the email.',
         parent_id=node.node_id, incoming_edge_config=inky_edge)
-    _descriptor(unfurl, node, f'Message hash (suspected): {m.group("hash")}',
+    _descriptor(unfurl, node, f'Message hash (suspected): {message_hash}',
                 '32 hex characters. Suspected to identify the email; not confirmed.')
     unfurl.add_to_queue(
-        data_type='epoch-seconds', key=None, value=int(m.group('seconds')),
-        label=f'Time INKY processed the email (suspected): {m.group("seconds")}',
+        data_type='epoch-seconds', key=None, value=int(seconds),
+        label=f'Time INKY processed the email (suspected): {seconds}',
         hover='Unix time (the fraction of a second is dropped). In archived links it is never '
               'later than the capture time, so most likely when INKY processed the email.',
         parent_id=node.node_id, incoming_edge_config=inky_edge)
@@ -166,6 +198,7 @@ def run(unfurl, node):
             _split_key(unfurl, node)
         return
 
-    if node.data_type == 'string' and KEY_RE.match(node.value) \
+    # The cheap checks come first: this runs on every string node.
+    if node.data_type == 'string' and node.value.count('/') == 3 \
             and unfurl.preceding_domain_matches(node, INKY_DOMAIN):
         _split_key(unfurl, node)

@@ -77,3 +77,42 @@ class TestInky(unittest.TestCase):
     def test_bad_token_does_not_crash(self):
         test = _run('https://shared.outlook.inky.com/link?domain=example.org&t=h.not-zlib.MEUCIQ')
         self.assertIn('INKY link token', _child_values(test, _pair(test, 't')))
+
+    def test_signature_is_not_presented_as_verified(self):
+        payload = {'url': 'https://example.org/', 'k': self.KEY, 'e': 'a@example.net', 'd': 'example.net'}
+        test = _run('https://shared.outlook.inky.com/link?domain=example.org&t=' + self._h_token(payload))
+        signature = next(n for n in test.nodes.values() if str(n.value).startswith('Token signature:'))
+        self.assertIn('does not verify', signature.hover)
+
+    def test_oversized_payload_is_not_inflated(self):
+        # Over 1 MB once decompressed, but tiny compressed: a decompression bomb.
+        bomb = json.dumps({'url': 'https://example.org/', 'pad': 'A' * 2_000_000})
+        data = base64.urlsafe_b64encode(zlib.compress(bomb.encode(), 9)).decode().rstrip('=')
+        test = _run(f'https://shared.outlook.inky.com/link?domain=example.org&t=h.{data}.MEUCIQ')
+        t = _pair(test, 't')
+        self.assertIn('INKY link token', _child_values(test, t))
+        self.assertFalse(any(n.data_type == 'string' for n in _children(test, t)))
+
+    def test_key_shapes(self):
+        from unfurl.parsers.parse_inky import parse_key
+        self.assertEqual(('exampleteam', 'recipient@example.com', '0123456789abcdef0123456789abcdef', '1700000000'),
+                         parse_key(self.KEY))
+        for bad in ('team/no-at-sign/0123456789abcdef0123456789abcdef/1700000000',
+                    'team/a@b/0123456789ABCDEF0123456789ABCDEF/1700000000',
+                    'team/a@b/0123456789abcdef0123456789abcdef/17',
+                    'team/a@b/0123456789abcdef0123456789abcdef/1700000000/extra',
+                    '/a@b/0123456789abcdef0123456789abcdef/1700000000'):
+            self.assertIsNone(parse_key(bad), bad)
+
+    def test_long_hostile_key_is_rejected_quickly(self):
+        import time
+        from unfurl.parsers.parse_inky import parse_key
+        hostile = 'team/' + 'a@' * 50_000
+        start = time.perf_counter()
+        self.assertIsNone(parse_key(hostile))
+        self.assertIsNone(parse_key(hostile + '/' + '0' * 32 + '/1700000000'))
+        self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_key_shape_off_inky_is_not_split(self):
+        test = _run('https://example.com/?id=' + _b64(self.KEY))
+        self.assertNotIn('INKY team: exampleteam', _labels(test))
