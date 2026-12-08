@@ -5,8 +5,8 @@ from unfurl.core import Unfurl
 import unittest
 
 
-def _redirect_token(payload):
-    raw = json.dumps(payload, separators=(',', ':')).encode()
+def _redirect_token(payload, ensure_ascii=True):
+    raw = json.dumps(payload, separators=(',', ':'), ensure_ascii=ensure_ascii).encode('utf-8')
     return base64.urlsafe_b64encode(zlib.compress(raw)).decode().rstrip('=')
 
 
@@ -51,7 +51,7 @@ class TestMimecast(unittest.TestCase):
         test = _run('https://url.uk.m.mimecastprotect.com/s/AbCdCxYz12345678abcdtEfGh'
                     '?domain=example.com')
         host_children = _child_values(test, _host(test))
-        self.assertIn('Mimecast URL Protect link', host_children)
+        self.assertIn('Matches Mimecast URL Protect link format', host_children)
         self.assertIn('Mimecast region: United Kingdom (uk)', host_children)
 
         segment = _node(test, 'url.path.segment', key=2)
@@ -100,7 +100,7 @@ class TestMimecast(unittest.TestCase):
                     '?domain=url.us.m.mimecastprotect.com')
         pair = _node(test, 'url.query.pair', key='domain')
         hostname = next(n for n in _children(test, pair) if n.data_type == 'url.hostname')
-        self.assertNotIn('Mimecast URL Protect link', _child_values(test, hostname))
+        self.assertNotIn('Matches Mimecast URL Protect link format', _child_values(test, hostname))
 
     def test_long_form_token(self):
         test = _run('https://url.us.m.mimecastprotect.com/r/' + 'Q' * 300)
@@ -132,9 +132,15 @@ class TestMimecast(unittest.TestCase):
         self.assertIn('2017-08-01', _child_values(test, et))
 
     def test_legacy_redirect_token_with_non_ascii_text(self):
+        # Raw UTF-8 in the JSON (not \u escapes), so the generic decompression
+        # parser emits bytes and this parser has to decode them.
         payload = dict(REDIRECT_PAYLOAD, subj='Invoice for £250')
-        test = _run('https://protect-eu.mimecast.com/redirect/' + _redirect_token(payload))
+        test = _run('https://protect-eu.mimecast.com/redirect/'
+                    + _redirect_token(payload, ensure_ascii=False))
         subj = _node(test, 'json', key='subj')
+        decoded = test.nodes[subj.parent_id]
+        self.assertEqual('string', decoded.data_type)
+        self.assertEqual('bytes', test.nodes[decoded.parent_id].data_type)
         self.assertEqual('Invoice for £250', subj.value)
         self.assertIn('Email subject', _child_values(test, subj))
         self.assertEqual('https://example.com/report?id=7', _node(test, 'url', key='url').value)
@@ -152,7 +158,7 @@ class TestMimecast(unittest.TestCase):
 
     def test_warning_page_token(self):
         test = _run('https://security-us.mimecast.com/ttpwp?tkn=' + 'A' * 64)
-        self.assertIn('Mimecast TTP warning or block page', _child_values(test, _host(test)))
+        self.assertIn('Matches Mimecast TTP warning page format', _child_values(test, _host(test)))
         pair = _node(test, 'url.query.pair', key='tkn')
         self.assertIn('TTP warning page token', _child_values(test, pair))
 

@@ -83,24 +83,29 @@ HOST_PATTERNS = (
 
 HOST_DESCRIPTIONS = {
     'url_protect_legacy': (
-        'Mimecast URL Protect link',
-        'Mimecast Targeted Threat Protection (TTP) URL Protect rewrote this link in an '
-        'email, so the destination is checked when the link is clicked. '
+        'Matches Mimecast URL Protect link format',
+        'The hostname matches the form Mimecast Targeted Threat Protection (TTP) URL '
+        'Protect uses when it rewrites links in email, so that the destination can be '
+        'checked when the link is clicked. This is a match on the URL\'s format only: it '
+        'does not show that Mimecast issued this link, or that any check took place. '
         '<code>protect-&lt;region&gt;.mimecast.com</code> is the older host form; Mimecast '
         'moved to <code>url.&lt;region&gt;.&lt;service&gt;.mimecastprotect.com</code> '
         'in late 2023 to early 2024.'),
     'url_protect': (
-        'Mimecast URL Protect link',
-        'Mimecast Targeted Threat Protection (TTP) URL Protect rewrote this link in an '
-        'email, so the destination is checked when the link is clicked. The host form '
-        'is <code>url.&lt;region&gt;.&lt;service&gt;.mimecastprotect.com</code>, used '
-        'since late 2023 to early 2024. The single-letter service code (observed: '
+        'Matches Mimecast URL Protect link format',
+        'The hostname matches the form Mimecast Targeted Threat Protection (TTP) URL '
+        'Protect uses when it rewrites links in email, so that the destination can be '
+        'checked when the link is clicked. This is a match on the URL\'s format only: it '
+        'does not show that Mimecast issued this link, or that any check took place. The '
+        'host form is <code>url.&lt;region&gt;.&lt;service&gt;.mimecastprotect.com</code>, '
+        'used since late 2023 to early 2024. The single-letter service code (observed: '
         '<code>m</code>, and <code>a</code> on other Mimecast hosts) is not explained '
         'publicly.'),
     'warning_page': (
-        'Mimecast TTP warning or block page',
-        'Mimecast Targeted Threat Protection shows this page instead of the destination '
-        'when a clicked link is blocked or needs a warning. Observed path: '
+        'Matches Mimecast TTP warning page format',
+        'The hostname matches the form of the page Mimecast Targeted Threat Protection '
+        'shows instead of the destination when a clicked link is blocked or needs a '
+        'warning. This is a match on the URL\'s format only. Observed path: '
         '<code>/ttpwp</code>, with the details in an opaque <code>tkn</code> parameter.'),
     'isolation': (
         'Mimecast browser isolation host',
@@ -168,7 +173,8 @@ REDIRECT_FIELDS = {
                          '<code>Mimecast IP</code> (observed). Suspected to be the address '
                          'of the server that delivered the message to Mimecast; not '
                          'confirmed.'),
-    'region': ('Mimecast URL Protect host', 'The Mimecast host that issued the link.'),
+    'region': ('Mimecast URL Protect host', 'The Mimecast host named in the token, '
+                                            'suspected to be the one that issued the link.'),
     'customercode': ('Mimecast account code', 'Suspected Mimecast customer account code.'),
     'pac': ('Mimecast account code', 'Observed equal to <code>customercode</code>. '
                                      'Suspected primary account code.'),
@@ -296,7 +302,7 @@ def _parse_query_pair(unfurl, node, kind):
                  label=f'Original link\'s hostname: {stripped} (trailing "/" removed)',
                  hover=f'The <code>domain</code> value is <code>{value}</code>. The trailing '
                        '"/" is not part of a hostname, so it was removed before parsing it. '
-                       'Mimecast does not add it; it was probably added when the link was '
+                       'It is not seen on most links of this form; it was probably added when the link was '
                        'copied or edited.')
         return
 
