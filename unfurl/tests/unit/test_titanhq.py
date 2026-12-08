@@ -47,6 +47,15 @@ def _child_values(test, parent):
     return [n.value for n in _children(test, parent)]
 
 
+def _data_children(test):
+    return _child_values(test, _pairs(test, 'data')[0])
+
+
+def _recovered(test):
+    return [n for n in test.nodes.values()
+            if n.data_type == 'descriptor' and str(n.value).startswith('Recovered data: ')]
+
+
 class TestTitanHQLinkLock(unittest.TestCase):
 
     def test_outer_fields_are_annotated(self):
@@ -102,23 +111,62 @@ class TestTitanHQLinkLock(unittest.TestCase):
     def test_data_with_trailing_junk_is_recovered(self):
         data = _data(_old_fields()) + '%'
         test = _run(_linklock(data))
-        data_pair = _pairs(test, 'data')[0]
-        recovered = [n for n in _children(test, data_pair) if n.data_type == 'string']
+        recovered = _recovered(test)
         self.assertEqual(1, len(recovered))
-        self.assertTrue(recovered[0].value.startswith('c=62716eea81501&d=example.org'))
+        self.assertTrue(recovered[0].value.startswith('Recovered data: c=62716eea81501&d=example.org'))
         self.assertIn('<code>%</code>', recovered[0].hover)
-        # The recovered text is split and labelled like a clean decode.
-        self.assertIn('Recipient domain', _child_values(test, _pairs(test, 'd')[0]))
+        self.assertNotIn('incomplete', recovered[0].hover)
+        # The recovered fields are labelled, as text.
+        fields = _data_children(test)
+        self.assertIn('Recipient domain: example.org', fields)
+        self.assertIn('Link Lock ID (uniqid format): 62716eea81501', fields)
+        self.assertIn(0x62716eea * 1_000_000 + 0x81501, fields)
+        # Even a complete u is not unfurled, since it came from damaged data.
+        self.assertIn('Original link (as stored in data): ' + DEST, fields)
+        self.assertEqual([], _pairs(test, 'u'))
 
     def test_truncated_data_is_recovered_and_flagged(self):
         data = _data(_old_fields())
         data = data[:len(data) * 2 // 3] + '%'
         test = _run(_linklock(data))
-        data_pair = _pairs(test, 'data')[0]
-        recovered = [n for n in _children(test, data_pair) if n.data_type == 'string']
+        recovered = _recovered(test)
         self.assertEqual(1, len(recovered))
-        self.assertTrue(recovered[0].value.startswith('c=62716eea81501'))
+        self.assertTrue(recovered[0].value.startswith('Recovered data: c=62716eea81501'))
         self.assertIn('incomplete', recovered[0].hover)
+
+    def test_truncated_data_without_junk_is_flagged(self):
+        # Cut short on a base64 boundary with nothing after it: the value decodes and
+        # inflates without error, but the compressed stream does not end.
+        data = _data(_old_fields())
+        data = data[:len(data) - 8]
+        test = _run(_linklock(data))
+        recovered = _recovered(test)
+        self.assertEqual(1, len(recovered))
+        self.assertIn('incomplete', recovered[0].hover)
+        # The generic decoder does not also add the partial text as if it were whole.
+        data_pair = _pairs(test, 'data')[0]
+        self.assertFalse(any(n.data_type == 'string' for n in _children(test, data_pair)))
+
+    def test_partial_link_is_not_unfurled(self):
+        data = _data(_old_fields('https://www.example.com/some/long/path/to/a/page?id=42'))
+        data = data[:len(data) - 8]
+        test = _run(_linklock(data, dest='https://www.example.net/'))
+        partial = [v for v in _data_children(test)
+                   if str(v).startswith('Original link (partial, not unfurled): https://www.exa')]
+        self.assertEqual(1, len(partial))
+        # Only the outer url parameter's destination is unfurled, not the partial u.
+        self.assertFalse(any(n.data_type == 'url' and 'www.example.com' in str(n.value)
+                             for n in test.nodes.values()))
+        hosts = {n.value for n in test.nodes.values() if n.data_type == 'url.hostname'}
+        self.assertIn('www.example.net', hosts)
+
+    def test_data_over_the_size_limit_is_not_recovered(self):
+        text = 'c=62716eea81501&u=' + 'a' * 1_100_000
+        data = base64.urlsafe_b64encode(zlib.compress(text.encode(), 9)).decode().rstrip('=')
+        test = _run(_linklock(data + '%'))
+        self.assertEqual([], _recovered(test))
+        data_pair = _pairs(test, 'data')[0]
+        self.assertFalse(any(n.data_type in ('string', 'bytes') for n in _children(test, data_pair)))
 
     def test_clean_data_is_not_decoded_twice(self):
         test = _run(_linklock(_data(_old_fields())))

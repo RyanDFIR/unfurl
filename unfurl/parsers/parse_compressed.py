@@ -14,6 +14,7 @@
 
 import zlib
 from unfurl import utils
+from unfurl.parsers import parse_titanhq
 
 zip_edge = {
     'color': {
@@ -74,7 +75,10 @@ def run(unfurl, node):
             parent_id=node.node_id, incoming_edge_config=zip_edge)
         return
 
-    if node.data_type in ('url.scheme', 'url.host', 'url.domain', 'url.tld'):
+    # A TitanHQ Link Lock data value that is not a whole blob is decoded by that
+    # parser, which marks it as partial instead of passing a cut-short link on.
+    if (node.data_type in ('url.scheme', 'url.host', 'url.domain', 'url.tld')
+            or parse_titanhq.claims_data(unfurl, node)):
         return
 
     # Collect candidate decodings to try inflating. base64 is the long-standing
