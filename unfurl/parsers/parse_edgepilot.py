@@ -95,7 +95,45 @@ def _label_link_id(unfurl, node):
         parent_id=node.node_id, incoming_edge_config=edgepilot_edge)
 
 
+def _is_link_id_segment(unfurl, node):
+    """True if node is the link ID segment of an EdgePilot /s/ link."""
+    if node.data_type != 'url.path.segment' or node.key != 3:
+        return False
+    if not unfurl.preceding_domain_matches(node, EDGEPILOT_HOST):
+        return False
+    segments = _path_segments(unfurl, node)
+    return len(segments) >= 3 and segments[0] == 's'
+
+
+def claims_uuid(unfurl, node):
+    """True if this 'uuid' node is an EdgePilot link ID this parser decoded, so
+    parse_uuid skips its generic notes. Those would read a random v4 GUID starting
+    8a to 9f as a Laravel "Ordered UUID" and show a timestamp it does not have."""
+    for parent in unfurl.get_predecessor_node(node) or []:
+        if _is_link_id_segment(unfurl, parent):
+            guid = decode_link_id(str(parent.value))
+            return guid is not None and guid.hex == str(node.value).lower()
+    return False
+
+
+def _label_link_id_version(unfurl, node):
+    """The version note parse_uuid would add, without its Ordered UUID guess."""
+    if uuid.UUID(node.value).version != 4:
+        return
+    unfurl.add_to_queue(
+        data_type='uuid-parsed', key=None, value=node.value,
+        label='Version 4 UUID is randomly generated',
+        hover='EdgePilot link IDs are random (version 4) GUIDs, so this one carries no '
+              'timestamp, whatever its first digits.',
+        parent_id=node.node_id, incoming_edge_config=edgepilot_edge)
+
+
 def run(unfurl, node):
+    if node.data_type == 'uuid':
+        if claims_uuid(unfurl, node):
+            _label_link_id_version(unfurl, node)
+        return
+
     if node.data_type not in ('url.path.segment', 'url.query.pair'):
         return
 

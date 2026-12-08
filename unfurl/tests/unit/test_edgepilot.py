@@ -78,6 +78,27 @@ class TestEdgePilot(unittest.TestCase):
         self.assertFalse(any(n.data_type == 'descriptor' and 'EdgePilot' in str(n.value)
                              for n in test.nodes.values()))
 
+    def test_link_id_is_not_read_as_an_ordered_uuid(self):
+        # A random v4 GUID starting 8a to 9f matches parse_uuid's Laravel "Ordered UUID"
+        # heuristic, which would show a timestamp. An EdgePilot link ID has none.
+        guid = uuid.UUID('9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d')
+        test = _run(f'https://link.edgepilot.com/s/1a2b3c4d/{_encode(guid)}?u=https://www.example.com/')
+
+        link_id = [n for n in test.nodes.values() if n.data_type == 'uuid']
+        self.assertEqual(1, len(link_id))
+        self.assertEqual(guid.hex, link_id[0].value)
+        children = _children(test, link_id[0])
+        self.assertTrue(any(n.data_type == 'uuid-parsed' and 'Version 4' in str(n.label)
+                            for n in children))
+        self.assertFalse(any(n.data_type == 'epoch-ten-microseconds' for n in children))
+        self.assertFalse(any('Ordered UUID' in str(n.value) for n in children))
+        self.assertFalse(any(n.data_type.startswith('timestamp') for n in test.nodes.values()))
+
+    def test_other_uuids_still_get_the_generic_notes(self):
+        # The same GUID in plain form on another site is left to parse_uuid.
+        test = _run('https://www.example.com/item/9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d')
+        self.assertTrue(any(n.data_type == 'epoch-ten-microseconds' for n in test.nodes.values()))
+
     def test_truncated_link_id_is_not_decoded(self):
         test = _run(f'https://link.edgepilot.com/s/1a2b3c4d/{LINK_ID[:12]}')
         self.assertFalse(any(n.data_type == 'uuid' for n in test.nodes.values()))
