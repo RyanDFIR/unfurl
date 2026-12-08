@@ -150,6 +150,47 @@ class TestBarracudaLinkProtection(unittest.TestCase):
         self.assertIn('Part of the original link (not a Barracuda parameter)',
                       _child_values(test, _pair(test, 'ch')))
 
+    def test_destination_c_with_comma_is_not_the_token(self):
+        """A destination "c" that starts with a letter and a comma, but is not a
+        whole Barracuda token, stays part of the rebuilt original link."""
+        original = 'https://news.example.net/?x=1&c=X,Y&y=2'
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{_token()}&typo=1')
+
+        self.assertTrue([n for n in _children(test, _pair(test, 'a'))
+                         if n.label == f'Rebuilt original link: {original}'])
+        c_pairs = [n for n in test.nodes.values()
+                   if n.data_type == 'url.query.pair' and n.key == 'c']
+        spilled = next(n for n in c_pairs if n.value == 'X,Y')
+        self.assertEqual(['Part of the original link (not a Barracuda parameter)'],
+                         _child_values(test, spilled))
+        self.assertIn('Part of the original link (not a Barracuda parameter)',
+                      _child_values(test, _pair(test, 'y')))
+
+    def test_spilled_a_is_not_the_wrapper_a(self):
+        original = 'https://news.example.net/?x=1&a=b'
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{_token()}&typo=1')
+
+        a_pairs = [n for n in test.nodes.values()
+                   if n.data_type == 'url.query.pair' and n.key == 'a']
+        wrapper = next(n for n in a_pairs if n.value == 'https://news.example.net/?x=1')
+        spilled = next(n for n in a_pairs if n.value == 'b')
+        self.assertEqual(['Part of the original link (not a Barracuda parameter)'],
+                         _child_values(test, spilled))
+        rebuilt = [n for n in test.nodes.values()
+                   if str(n.label).startswith('Rebuilt original link')]
+        self.assertEqual([wrapper.node_id], [n.parent_id for n in rebuilt])
+        self.assertEqual(original, rebuilt[0].value)
+
+    def test_warning_video_r_ends_unescaped_original_link(self):
+        original = 'http://news.example.net/?x=1&y=2'
+        test = _run('https://linkprotect.cudasvc.com/security-videos.html'
+                    f'?a={original}&r=spam&c=E%2C1%2C{_token(78)}')
+
+        self.assertTrue([n for n in _children(test, _pair(test, 'a'))
+                         if n.label == f'Rebuilt original link: {original}'])
+        self.assertEqual(['Threat category on warning page: spam'],
+                         _child_values(test, _pair(test, 'r')))
+
     def test_escaped_original_link_not_rebuilt(self):
         test = _run(_barracuda_url('https://example.com/?x=1&y=2'))
         self.assertFalse([n for n in test.nodes.values()
