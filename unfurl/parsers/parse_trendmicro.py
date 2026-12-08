@@ -64,7 +64,7 @@ FIELDS = {
 
 # The umid values written by InterScan Messaging Security and Deep Discovery Email
 # Inspector are upper-case, UUID-shaped values whose third group ends in 05 or 06
-# (all 345 such values observed). Their version digit varies at random, so a
+# (all 1,271 such values observed). Their version digit varies at random, so a
 # generic UUID parser would read one in sixteen as a time-based UUID and report a
 # meaningless date.
 APPLIANCE_UMID_RE = re.compile(r'^[0-9A-F]{8}-?[0-9A-F]{4}-?[0-9A-F]{2}0[56]-?[0-9A-F]{4}-?[0-9A-F]{12}$')
@@ -92,20 +92,6 @@ def claims_uuid(unfurl, node):
 
 
 def run(unfurl, node):
-    if node.data_type == 'uuid':
-        if claims_uuid(unfurl, node):
-            unfurl.add_to_queue(
-                data_type='descriptor', key=None,
-                value='Not a standard UUID (Trend Micro appliance message ID)',
-                hover='InterScan Messaging Security and Deep Discovery Email Inspector write '
-                      'upper-case, UUID-shaped message IDs whose third group ends in '
-                      '<code>05</code> or <code>06</code>. Their version digit varies at '
-                      'random, so they are not RFC 4122 UUIDs, and any time or MAC address '
-                      'read from one as a version 1 UUID would be meaningless. How they are '
-                      'built is not known.',
-                parent_id=node.node_id, incoming_edge_config=trendmicro_edge)
-        return
-
     if node.data_type != 'url.query.pair' or node.key not in FIELDS:
         return
 
@@ -116,3 +102,17 @@ def run(unfurl, node):
     unfurl.add_to_queue(
         data_type='descriptor', key=None, value=label, hover=hover,
         parent_id=node.node_id, incoming_edge_config=trendmicro_edge)
+
+    # Noted on the umid pair itself, whatever its version digit: parse_uuid only makes a
+    # 'uuid' child for digits 1-8 (and claims_uuid then stops it being decoded).
+    if node.key == 'umid' and APPLIANCE_UMID_RE.match(str(node.value)):
+        unfurl.add_to_queue(
+            data_type='descriptor', key=None,
+            value='Not a standard UUID (Trend Micro appliance message ID)',
+            hover='InterScan Messaging Security and Deep Discovery Email Inspector write '
+                  'upper-case, UUID-shaped message IDs whose third group ends in '
+                  '<code>05</code> or <code>06</code>. Their version digit varies at '
+                  'random, so they are not RFC 4122 UUIDs, and any time or MAC address '
+                  'read from one as a version 1 UUID would be meaningless. How they are '
+                  'built is not known.',
+            parent_id=node.node_id, incoming_edge_config=trendmicro_edge)

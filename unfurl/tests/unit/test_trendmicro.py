@@ -77,6 +77,18 @@ class TestTrendMicro(unittest.TestCase):
         self.assertFalse(any(n.data_type == 'uuid-parsed' for n in test.nodes.values()))
         self.assertFalse(any(n.data_type == 'timestamp.uuid-time' for n in test.nodes.values()))
 
+    def test_appliance_umid_note_for_every_version_digit(self):
+        # Digits 1-8 get a 'uuid' child from parse_uuid; 0 and 9-F do not. Either way the
+        # note appears exactly once, on the umid pair.
+        for digit in '019F':
+            url = ('https://imsva91-ctp.trendmicro.com/wis/clicktime/v1/query?url=https%3a%2f%2fexample.com'
+                   f'&umid=D00DFEED-2C25-{digit}A06-8000-0123456789AB')
+            test = _run(url)
+            notes = [n for n in test.nodes.values()
+                     if n.value == 'Not a standard UUID (Trend Micro appliance message ID)']
+            self.assertEqual(1, len(notes), digit)
+            self.assertEqual(_pair(test, 'umid').node_id, notes[0].parent_id, digit)
+
     def test_appliance_layout_off_trendmicro_is_untouched(self):
         test = _run('https://example.com/?umid=D00DFEED-2C25-1A06-8000-0123456789AB')
         self.assertNotIn('Not a standard UUID (Trend Micro appliance message ID)', _labels(test))
