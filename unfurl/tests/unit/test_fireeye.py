@@ -64,6 +64,12 @@ class TestFireEye(unittest.TestCase):
         self.assertIn('Cloud deployment: EDUSW2', _child_values(test, _pair(test, 'k')))
         self.assertFalse(any(n.data_type == 'mac-address' for n in test.nodes.values()))
 
+    def test_fragment_pairs_are_ignored(self):
+        key = self._key(0x13572468, 1600000000, 0x1234, '0cc47a000001')
+        test = _run(f'https://protect2.fireeye.com/page#k={key}&u=https://example.com/')
+        self.assertNotIn('FireEye link key', _labels(test))
+        self.assertFalse(any(n.data_type == 'mac-address' for n in test.nodes.values()))
+
     def test_other_hosts_are_ignored(self):
         test = _run('https://example.com/url?k=13572468-4d8f1c68-1357365c-0cc47a000001-0123456789abcdef')
         self.assertNotIn('FireEye link key', _labels(test))

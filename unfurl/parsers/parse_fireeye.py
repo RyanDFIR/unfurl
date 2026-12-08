@@ -115,11 +115,16 @@ def _decode_key(unfurl, node):
            'that stops the link being altered.')
 
 
+def _from_query(unfurl, node):
+    """True if the pair was split from the URL's query string (not its fragment or a path parameter)."""
+    return any(parent.data_type == 'url.query' for parent in unfurl.get_predecessor_node(node) or [])
+
+
 def run(unfurl, node):
     if node.data_type != 'url.query.pair' or node.key not in FIELDS:
         return
 
-    if not unfurl.preceding_domain_matches(node, FIREEYE_DOMAIN):
+    if not unfurl.preceding_domain_matches(node, FIREEYE_DOMAIN) or not _from_query(unfurl, node):
         return
 
     label, hover = FIELDS[node.key]
