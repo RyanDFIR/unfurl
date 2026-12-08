@@ -296,6 +296,23 @@ class TestProofpointV3(unittest.TestCase):
         self.assertNotIn('https://other.example/', values)
         self.assertEqual([], _decoded(test))
 
+    def test_nested_proofpoint_link_is_not_used_as_the_outer_path(self):
+        # The newline hides the outer "/v3/__"; a nested link with the same host must
+        # not be taken as the start of the outer embedded URL.
+        test = _run('https://urldefense.com/v3/\n__https://real.example/?next='
+                    'https://urldefense.com/v3/__https://other.example/__;!!c!s$')
+        outer = next(n for n in test.nodes.values() if n.parent_id is None)
+        self.assertEqual([], [n for n in _decoded(test) if n.parent_id == outer.node_id])
+        # The nested link in "next" is a real Proofpoint link and is decoded under its
+        # own node.
+        nested = [n for n in _decoded(test) if n.value == 'https://other.example/']
+        self.assertEqual(1, len(nested))
+        self.assertNotEqual(outer.node_id, nested[0].parent_id)
+
+    def test_upper_case_scheme_and_host_still_decode(self):
+        test = _run('HTTPS://URLDEFENSE.COM/v3/__https://example.com/__;!!c!s$')
+        self.assertEqual(['https://example.com/'], [n.value for n in _decoded(test)])
+
     def test_many_repeated_prefixes_without_trailer(self):
         # Anchored matching keeps this linear; search() from each "/v3/__" was not.
         url = 'https://urldefense.com' + '/v3/__' * 4000

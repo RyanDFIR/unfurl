@@ -424,6 +424,18 @@ def _decode_v3(unfurl, node, path_start):
         _v3_trailer_fields(unfurl, node, enc, replacements, match.group('rest'))
 
 
+def _raw_path_start(value, parsed):
+    """Where the outer path starts in the raw value, or None if the raw text does not
+    begin with "scheme://netloc" as urlsplit read it (for example, because a tab or
+    newline inside it was dropped)."""
+    stripped = value.lstrip()
+    offset = len(value) - len(stripped)
+    head = f'{parsed.scheme}://{parsed.netloc}'
+    if stripped[:len(head)].lower() != head.lower():
+        return None
+    return offset + len(head)
+
+
 def _url_node(unfurl, node):
     try:
         parsed = urllib.parse.urlsplit(node.value)
@@ -445,11 +457,12 @@ def _url_node(unfurl, node):
     if version == 'v3':
         # Work from the URL as written: the embedded URL's own "?", "#" and ";"
         # would otherwise be split off as parts of the Proofpoint URL. urlsplit drops
-        # tabs and newlines, so find the path where it starts in the raw value (right
-        # after the host) and skip extraction if it cannot be found there.
-        authority = node.value.find(parsed.netloc + V3_PREFIX)
-        if authority != -1:
-            _decode_v3(unfurl, node, authority + len(parsed.netloc))
+        # tabs and newlines, so check that the raw value has "/v3/__" exactly where
+        # the outer path starts (after "scheme://netloc"), and skip extraction if not.
+        # Searching for it could pick up a Proofpoint link nested inside the URL.
+        path_start = _raw_path_start(node.value, parsed)
+        if path_start is not None and node.value.startswith(V3_PREFIX, path_start):
+            _decode_v3(unfurl, node, path_start)
 
 
 def _query_pair(unfurl, node):
