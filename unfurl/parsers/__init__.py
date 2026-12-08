@@ -42,6 +42,7 @@ __all__ = [
     "parse_shortlink",
     "parse_site_defs",
     "parse_sonyflake",
+    "parse_sophos",
     "parse_tiktok",
     "parse_timeflake",
     "parse_timestamp",
