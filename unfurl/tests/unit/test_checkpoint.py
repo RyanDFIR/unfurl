@@ -58,6 +58,18 @@ class TestCheckPoint(unittest.TestCase):
                       'Link ID (unknown): 1a2b', f'Signature (suspected): {self.SIGNATURE}'):
             self.assertTrue(_has(test, data_type='descriptor', value=label), label)
 
+    def test_base64_wrapped_v2_link_is_decoded(self):
+        inner = f'https://url.avanan.click/v2/___https://example.com/a/b?x=1___.{self._meta()}'
+        test = _run('https://example.net/redirect?target=' + _b64(inner))
+        self.assertTrue(_has(test, data_type='url', value='https://example.com/a/b?x=1'))
+        self.assertTrue(_has(test, data_type='descriptor', value='Customer tenant: exampletenant'))
+
+    def test_metadata_only_gets_field_labels(self):
+        # The decoded metadata is not URL data, so no generic parser should act on it.
+        test = _run(f'https://url.avanan.click/v2/___https://example.com/___.{self._meta()}')
+        meta = next(n for n in test.nodes.values() if n.data_type == 'checkpoint.metadata')
+        self.assertTrue(all(n.data_type == 'descriptor' for n in _children(test, meta)))
+
     def test_metadata_is_shown_decoded_before_its_fields(self):
         test = _run(f'https://url.avanan.click/v2/___https://example.com/___.{self._meta()}')
         meta = next(n for n in test.nodes.values() if n.data_type == 'checkpoint.metadata')

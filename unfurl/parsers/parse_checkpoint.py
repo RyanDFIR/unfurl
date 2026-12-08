@@ -179,7 +179,9 @@ def run(unfurl, node):
             parent_id=node.node_id, incoming_edge_config=checkpoint_edge)
         return
 
-    if node.data_type == 'url':
+    # A 'string' too: a decoder (base64, say) queues a wrapped link as a string, and
+    # parse_url only retypes it to 'url' after this parser has already run on it.
+    if node.data_type in ('url', 'string'):
         # Cheap gate before parsing every URL.
         if not isinstance(node.value, str) or '/v2/' not in node.value:
             return
