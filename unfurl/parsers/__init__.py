@@ -29,6 +29,7 @@ __all__ = [
     "parse_kg",
     "parse_kimi",
     "parse_ksuid",
+    "parse_libraesva",
     "parse_linkedin",
     "parse_mac_addr",
     "parse_magnet",
