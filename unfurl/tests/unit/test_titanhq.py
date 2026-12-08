@@ -1,0 +1,152 @@
+import base64
+import urllib.parse
+import zlib
+from unfurl.core import Unfurl
+import unittest
+
+# Synthetic values throughout: example.* domains and made-up IDs.
+DEST = 'https://www.example.com/page?id=42'
+
+
+def _data(fields):
+    text = urllib.parse.urlencode(fields)
+    return base64.urlsafe_b64encode(zlib.compress(text.encode(), 9)).decode().rstrip('=')
+
+
+def _old_fields(dest=DEST):
+    return [('c', '62716eea81501'), ('d', 'example.org'), ('m', 'AbCdEfGh_jK-'),
+            ('s', 'bounces@example.net'), ('r', 'bob@example.org'), ('u', dest)]
+
+
+def _new_fields(dest=DEST):
+    return [('c', '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b'), ('d', '*'),
+            ('m', '<20260101120000.abc123@mail.example.net>'),
+            ('s', 'alice@example.net'), ('r', 'bob@example.org'), ('u', dest)]
+
+
+def _linklock(data, host='linklock.titanhq.com', dest=DEST):
+    return f'https://{host}/analyse?' + urllib.parse.urlencode({'url': dest, 'data': data})
+
+
+def _run(url):
+    test = Unfurl(remote_lookups=False)
+    test.add_to_queue(data_type='url', key=None, value=url)
+    test.parse_queue()
+    return test
+
+
+def _pairs(test, key):
+    return [n for n in test.nodes.values() if n.data_type == 'url.query.pair' and n.key == key]
+
+
+def _children(test, parent):
+    return [n for n in test.nodes.values() if n.parent_id == parent.node_id]
+
+
+def _child_values(test, parent):
+    return [n.value for n in _children(test, parent)]
+
+
+class TestTitanHQLinkLock(unittest.TestCase):
+
+    def test_outer_fields_are_annotated(self):
+        test = _run(_linklock(_data(_old_fields())))
+        self.assertIn('Original link (wrapped by TitanHQ Link Lock)',
+                      _child_values(test, _pairs(test, 'url')[0]))
+        self.assertIn('Link Lock message data', _child_values(test, _pairs(test, 'data')[0]))
+
+    def test_inner_fields_are_annotated(self):
+        test = _run(_linklock(_data(_old_fields())))
+        expected = {
+            'c': 'Link Lock ID (uniqid format)',
+            'd': 'Recipient domain',
+            'm': 'SpamTitan message ID',
+            's': 'Sender address',
+            'r': 'Recipient address',
+            'u': 'Original link (as stored in data)',
+        }
+        for key, label in expected.items():
+            with self.subTest(key=key):
+                pair = _pairs(test, key)[0]
+                self.assertIn(label, _child_values(test, pair))
+
+    def test_uniqid_is_decoded_to_a_timestamp(self):
+        test = _run(_linklock(_data(_old_fields())))
+        c = _pairs(test, 'c')[0]
+        micros = next(n for n in _children(test, c) if n.data_type == 'epoch-microseconds')
+        # 0x62716eea seconds, 0x81501 microseconds
+        self.assertEqual(0x62716eea * 1_000_000 + 0x81501, micros.value)
+        self.assertTrue(any(
+            n.data_type == 'timestamp.epoch-microseconds'
+            and str(n.value).startswith('2022-05-03 18:05:30.529665')
+            for n in _children(test, micros)))
+
+    def test_uniqid_with_impossible_microseconds_is_not_decoded(self):
+        fields = _old_fields()
+        fields[0] = ('c', '62716eeaf4240')  # 0xf4240 = 1,000,000 microseconds
+        test = _run(_linklock(_data(fields)))
+        c = _pairs(test, 'c')[0]
+        self.assertFalse(any(n.data_type == 'epoch-microseconds' for n in _children(test, c)))
+
+    def test_newer_format_with_message_id(self):
+        test = _run(_linklock(_data(_new_fields())))
+        self.assertIn('Link Lock ID (UUID format)', _child_values(test, _pairs(test, 'c')[0]))
+        self.assertIn('Message-ID header', _child_values(test, _pairs(test, 'm')[0]))
+        self.assertIn('Recipient domain', _child_values(test, _pairs(test, 'd')[0]))
+
+    def test_destination_is_unfurled(self):
+        test = _run(_linklock(_data(_old_fields())))
+        self.assertTrue(any(n.data_type == 'url.hostname' and n.value == 'www.example.com'
+                            for n in test.nodes.values()))
+
+    def test_data_with_trailing_junk_is_recovered(self):
+        data = _data(_old_fields()) + '%'
+        test = _run(_linklock(data))
+        data_pair = _pairs(test, 'data')[0]
+        recovered = [n for n in _children(test, data_pair) if n.data_type == 'string']
+        self.assertEqual(1, len(recovered))
+        self.assertTrue(recovered[0].value.startswith('c=62716eea81501&d=example.org'))
+        self.assertIn('<code>%</code>', recovered[0].hover)
+        # The recovered text is split and labelled like a clean decode.
+        self.assertIn('Recipient domain', _child_values(test, _pairs(test, 'd')[0]))
+
+    def test_truncated_data_is_recovered_and_flagged(self):
+        data = _data(_old_fields())
+        data = data[:len(data) * 2 // 3] + '%'
+        test = _run(_linklock(data))
+        data_pair = _pairs(test, 'data')[0]
+        recovered = [n for n in _children(test, data_pair) if n.data_type == 'string']
+        self.assertEqual(1, len(recovered))
+        self.assertTrue(recovered[0].value.startswith('c=62716eea81501'))
+        self.assertIn('incomplete', recovered[0].hover)
+
+    def test_clean_data_is_not_decoded_twice(self):
+        test = _run(_linklock(_data(_old_fields())))
+        data_pair = _pairs(test, 'data')[0]
+        strings = [n for n in _children(test, data_pair) if n.data_type == 'string']
+        self.assertEqual(1, len(strings))
+        self.assertFalse(strings[0].label and strings[0].label.startswith('Recovered data'))
+
+    def test_url_only_link_is_labelled(self):
+        test = _run('https://linklock.titanhq.com/analyse?url=https%3A%2F%2Fwww.example.com%2F')
+        self.assertIn('Original link (wrapped by TitanHQ Link Lock)',
+                      _child_values(test, _pairs(test, 'url')[0]))
+
+    def test_other_hosts_are_not_labelled(self):
+        test = _run(_linklock(_data(_old_fields()), host='www.example.com'))
+        labels = {n.value for n in test.nodes.values() if n.data_type == 'descriptor'}
+        self.assertNotIn('Recipient domain', labels)
+        self.assertNotIn('Link Lock message data', labels)
+        self.assertFalse(any(n.data_type == 'epoch-microseconds' for n in test.nodes.values()))
+
+    def test_destination_parameters_are_not_labelled(self):
+        dest = 'https://www.example.com/page?c=62716eea81501&d=example.org&r=x'
+        test = _run(_linklock(_data(_old_fields(dest)), dest=dest))
+        for pair in _pairs(test, 'd'):
+            parent = test.get_predecessor_node(pair)[0]
+            if parent.data_type == 'url.query':
+                self.assertNotIn('Recipient domain', _child_values(test, pair))
+
+
+if __name__ == '__main__':
+    unittest.main()
