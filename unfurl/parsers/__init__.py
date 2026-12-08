@@ -36,6 +36,7 @@ __all__ = [
     "parse_mongo",
     "parse_mailto",
     "parse_metasploit",
+    "parse_mimecast",
     "parse_notion",
     "parse_protobuf",
     "parse_safelinks",
