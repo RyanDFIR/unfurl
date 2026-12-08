@@ -275,6 +275,27 @@ class TestProofpointV3(unittest.TestCase):
         self.assertEqual(['https://example.com/page'], [n.value for n in _decoded(test)])
         self.assertIn('v3 link has no closing "$"', _labels(test))
 
+    def test_undecodable_replacements_without_tokens_are_damage(self):
+        # "A" alone is not valid base64url, and the URL has no "*" tokens.
+        test = _run('https://urldefense.com/v3/__https://example.com/__;A!!customer!signature$')
+        self.assertEqual([], _decoded(test))
+        self.assertEqual(['https://example.com/'], [n.value for n in _partial(test)])
+
+    def test_empty_replacements_without_tokens_are_clean(self):
+        test = _run('https://urldefense.com/v3/__https://example.com/__;!!customer!signature$')
+        self.assertEqual(['https://example.com/'], [n.value for n in _decoded(test)])
+        self.assertEqual([], _partial(test))
+
+    def test_v3_prefix_split_by_newline_is_not_extracted(self):
+        # urlsplit drops the newline, so the path looks like v3, but the raw value
+        # has no "/v3/__" right after the host. The later literal prefix must not be
+        # used as the start of the embedded URL.
+        test = _run('https://urldefense.com/v3/\n__https://real.example/__;!!c!s$'
+                    '/v3/__https://other.example/__;!!c!s$')
+        values = [n.value for n in test.nodes.values()]
+        self.assertNotIn('https://other.example/', values)
+        self.assertEqual([], _decoded(test))
+
     def test_many_repeated_prefixes_without_trailer(self):
         # Anchored matching keeps this linear; search() from each "/v3/__" was not.
         url = 'https://urldefense.com' + '/v3/__' * 4000

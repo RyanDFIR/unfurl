@@ -346,11 +346,12 @@ def _token_step(text, replacements):
     return ('Replaced characters restored', restored, hover), token_problem
 
 
-def _v3_token_problems(steps, replacements):
+def _v3_token_problems(steps, enc, replacements):
     """Fill in the "*" tokens of the last step, adding a step if there are any.
 
     Returns a list of problems: tokens with no replaced bytes to fill them, tokens
-    and bytes that do not match, or replaced bytes with no tokens to put them in.
+    and bytes that do not match, replaced bytes with no tokens to put them in, or a
+    replaced-characters field that could not be decoded.
     """
     current = steps[-1][1]
     if '*' in current:
@@ -360,6 +361,11 @@ def _v3_token_problems(steps, replacements):
         step, token_problem = _token_step(current, replacements)
         steps.append(step)
         return [token_problem] if token_problem else []
+    if enc is not None and replacements is None:
+        # A trailer is present but its replaced-characters field is not valid
+        # base64url, so the link was altered even though the URL has no tokens.
+        return ['The replaced characters field in the trailer could not be decoded, '
+                'so this copy of the link was altered.']
     if replacements:
         return ['<b>The tokens did not match the replaced characters.</b> The trailer '
                 'holds replaced bytes, but the URL has no "<code>*</code>" tokens to '
@@ -398,7 +404,7 @@ def _decode_v3(unfurl, node, path_start):
             'Proofpoint\'s decoder restores it.'))
 
     replacements = _decode_replacements(enc)
-    problems = _v3_token_problems(steps, replacements)
+    problems = _v3_token_problems(steps, enc, replacements)
     if not match:
         problems.append('The v3 link has no "<code>__;</code>" trailer, so it may be '
                         'truncated.')
@@ -438,8 +444,12 @@ def _url_node(unfurl, node):
 
     if version == 'v3':
         # Work from the URL as written: the embedded URL's own "?", "#" and ";"
-        # would otherwise be split off as parts of the Proofpoint URL.
-        _decode_v3(unfurl, node, node.value.find(V3_PREFIX))
+        # would otherwise be split off as parts of the Proofpoint URL. urlsplit drops
+        # tabs and newlines, so find the path where it starts in the raw value (right
+        # after the host) and skip extraction if it cannot be found there.
+        authority = node.value.find(parsed.netloc + V3_PREFIX)
+        if authority != -1:
+            _decode_v3(unfurl, node, authority + len(parsed.netloc))
 
 
 def _query_pair(unfurl, node):
