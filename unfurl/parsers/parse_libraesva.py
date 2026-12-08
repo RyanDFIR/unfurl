@@ -42,8 +42,10 @@ LIBRAESVA_DOMAIN = 'urlsand.esvalabs.com'
 # and microseconds use base 52 (all of them); the inode number uses base 51,
 # so "z" can separate it.
 POSTFIX_DIGITS = '0123456789BCDFGHJKLMNPQRSTVWXYZbcdfghjklmnpqrstvwxyz'
+# A 64-bit inode needs at most 12 base-51 digits. The bound also keeps a long
+# hostile value from reaching the big-integer conversion below.
 LONG_QUEUE_ID_RE = re.compile(r'^([0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z]{6})([0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z]{4})z'
-                              r'([0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]+)$')
+                              r'([0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]{1,12})$')
 
 FIELDS = {
     'u': (
@@ -107,8 +109,9 @@ def _decode_queue_id(unfurl, node):
         data_type='epoch-microseconds', key=None, value=seconds * 1_000_000 + microseconds,
         label=f'Time queued: {seconds}.{microseconds:06d}',
         hover='The first 6 characters are Unix seconds and the next 4 are microseconds, each '
-              'in base 52 using Postfix\'s vowel-free digits. Together they are when the '
-              'gateway queued the email.',
+              'in base 52 using Postfix\'s vowel-free digits. If this value really came from '
+              'Libraesva, together they are when the gateway queued the email. Unfurl cannot '
+              'verify that: the value is not signed, so treat the time as unverified.',
         parent_id=node.node_id, incoming_edge_config=libraesva_edge)
     unfurl.add_to_queue(
         data_type='descriptor', key=None, value=f'Queue file inode: {inode}',
@@ -117,12 +120,20 @@ def _decode_queue_id(unfurl, node):
         parent_id=node.node_id, incoming_edge_config=libraesva_edge)
 
 
+def _from_query(unfurl, node):
+    """True if the pair was split from the URL's query string (not its fragment or a path parameter)."""
+    return any(parent.data_type == 'url.query' for parent in unfurl.get_predecessor_node(node) or [])
+
+
 def run(unfurl, node):
     if node.data_type != 'url.query.pair':
         return
 
     key = node.key[4:] if isinstance(node.key, str) and node.key.startswith('amp;') else node.key
     if key not in FIELDS or not unfurl.preceding_domain_matches(node, LIBRAESVA_DOMAIN):
+        return
+
+    if not _from_query(unfurl, node):
         return
 
     label, hover = FIELDS[key]

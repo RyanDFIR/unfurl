@@ -71,6 +71,32 @@ class TestLibraesva(unittest.TestCase):
         self.assertIn('Postfix queue ID', _child_values(test, _pair(test, 'm')))
         self.assertFalse(any(n.data_type == 'epoch-microseconds' for n in test.nodes.values()))
 
+    def test_oversized_inode_is_rejected_quickly(self):
+        import time
+        from unfurl.parsers.parse_libraesva import decode_long_queue_id
+        hostile = '0000010000z' + 'y' * 200_000
+        start = time.perf_counter()
+        self.assertIsNone(decode_long_queue_id(hostile))
+        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertIsNotNone(decode_long_queue_id(self._queue_id(1780000000, 1, 51 ** 12 - 1)))
+
+    def test_oversized_queue_id_keeps_its_label(self):
+        test = _run('https://urlsand.esvalabs.com/?u=https%3A%2F%2Fexample.com%2F&m=0000010000z' + 'y' * 50)
+        self.assertIn('Postfix queue ID', _child_values(test, _pair(test, 'm')))
+        self.assertFalse(any(n.data_type == 'epoch-microseconds' for n in test.nodes.values()))
+
+    def test_fragment_pairs_are_not_labeled(self):
+        queue_id = self._queue_id(1780000000, 123456, 1835073)
+        test = _run(f'https://urlsand.esvalabs.com/page#u=https%3A%2F%2Fexample.com%2F&m={queue_id}')
+        self.assertNotIn('Postfix queue ID', _labels(test))
+        self.assertFalse(any(n.data_type == 'epoch-microseconds' for n in test.nodes.values()))
+
+    def test_time_is_marked_unverified(self):
+        queue_id = self._queue_id(1780000000, 123456, 1835073)
+        test = _run(f'https://urlsand.esvalabs.com/?u=https%3A%2F%2Fexample.com%2F&m={queue_id}')
+        node = next(n for n in test.nodes.values() if n.data_type == 'epoch-microseconds')
+        self.assertIn('unverified', node.hover)
+
 
 if __name__ == '__main__':
     unittest.main()
