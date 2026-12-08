@@ -37,6 +37,7 @@ __all__ = [
     "parse_mailto",
     "parse_metasploit",
     "parse_notion",
+    "parse_proofpoint",
     "parse_protobuf",
     "parse_safelinks",
     "parse_shortlink",
