@@ -1,0 +1,66 @@
+# Topsec link scanning URL definition
+# Parsed by parse_site_defs.py
+#
+# Topsec (Topsec Cloud Solutions, an Irish managed email security provider) rewrites
+# links in email to https://scanner.topsec.com/?d=<id>&r=<mode>&u=<url>&t=<40 hex>.
+# The parameters come in any order. The format is not publicly documented; the
+# meanings below come from real examples and say how sure they are.
+#
+# The original URL in "u" (and the base64 copy in "bc") is already decoded by the
+# generic parsers, so this definition only labels the parameters.
+#
+# References:
+#   Mimecast threat intelligence, listing Topsec's scanner host among rewriting hosts:
+#     https://www.mimecast.com/resources/threat-intelligence/phishing-campaigns-using-re-written-links/
+
+name: Topsec
+domains:
+  - scanner.topsec.com
+  - scanner.nextgen.topsec.com
+edge:
+  color: "#00843D"
+  title: Topsec Link Scanning
+  label: "🛡️"
+
+query_rules:
+  - key: u
+    apply:
+      label: "Original link (wrapped by Topsec)"
+      hover: >-
+        The destination URL from the email. It is decoded and unfurled separately.
+        It may itself be wrapped by another link-protection or tracking service.
+
+  - key: d
+    apply:
+      label: "Topsec customer ID: {value}"
+      hover: >-
+        A number (observed from 2 to 4 digits). Suspected to identify the Topsec
+        customer, or the customer's domain or policy, whose mail gateway rewrote the
+        link. One value covers links from many unrelated senders, and one recipient
+        organization can show several values. Suspected; not documented.
+
+  - key: r
+    apply:
+      label: "Link mode: {value}"
+      hover: >-
+        Observed values: <code>show</code> (almost all links) and <code>auto</code>;
+        the parameter is also often absent. Suspected to choose how the scanner page
+        behaves when the link is clicked (for example, show a check page or redirect
+        automatically). Meaning not documented.
+
+  - key: t
+    apply:
+      label: "Topsec link token"
+      hover: >-
+        Forty hex digits (160 bits, the size of a SHA-1 digest). Different for every
+        link, and not a plain SHA-1 or MD5 of the original URL, so it is suspected to
+        be a keyed signature (for example HMAC-SHA1) that stops the link being altered
+        or forged. Suspected; it cannot be checked without Topsec's key.
+
+  - key: bc
+    apply:
+      label: "Original link (base64 copy)"
+      hover: >-
+        The original URL, base64-encoded. Seen on a small share of links. In observed
+        examples it decodes to the same URL as <code>u</code>; when the two differ,
+        the URL may have been altered after Topsec rewrote it.
