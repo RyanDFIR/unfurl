@@ -16,6 +16,7 @@ __all__ = [
     "parse_facebook",
     "parse_duckduckgo",
     "parse_fernet",
+    "parse_fireeye",
     "parse_firebase",
     "parse_gmail",
     "parse_google",
