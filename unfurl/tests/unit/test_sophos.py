@@ -107,6 +107,17 @@ class TestSophos(unittest.TestCase):
         test = _run(url)
         self.assertEqual(['Not checked against u: the link has 2 u values'], self._flags(test))
 
+    def test_escaped_destination_is_still_compared(self):
+        # u carries an extra layer of percent escapes ("%3D" for the padding "=").
+        twice = urllib.parse.quote(urllib.parse.quote(_b64('https://other.example.org/'), safe=''), safe='')
+        url = 'https://eu-west-1.protection.sophos.com/?d=example.com&u=' + twice
+        test = _run(url)
+        self.assertEqual(['Does not match the original link\'s host (other.example.org)'], self._flags(test))
+
+    def test_undecodable_destination_is_reported(self):
+        test = _run('https://eu-west-1.protection.sophos.com/?d=example.com&u=@@@@')
+        self.assertEqual(['Not checked against u: u could not be decoded'], self._flags(test))
+
     def test_older_recipient_email(self):
         url = ('https://us-east-2.protection.sophos.com/?d=example.com&u=' + _b64('https://example.com/')
                + '&e=' + _b64('someone@example.net') + '&h=' + '1' * 32)

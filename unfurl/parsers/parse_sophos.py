@@ -28,6 +28,7 @@
 
 import base64
 import binascii
+import functools
 import urllib.parse
 
 sophos_edge = {
@@ -105,29 +106,47 @@ def _parent_query(unfurl, node):
     return None
 
 
+@functools.lru_cache(maxsize=32)
+def destination_host(query):
+    """Read the original link's host out of a Sophos query, once per query.
+
+    Returns (host, reason): a host to compare d with, or None and why not.
+    """
+    pairs = urllib.parse.parse_qsl(query.replace('&amp;', '&'), keep_blank_values=True)
+    destinations = [value for key, value in pairs if key in ('u', 'amp;u')]
+    if not destinations:
+        return None, None
+    if len(destinations) > 1:
+        return None, (f'Not checked against u: the link has {len(destinations)} u values',
+                      '<code>d</code> is normally the domain of the URL in <code>u</code>, but this '
+                      'link carries <code>u</code> more than once, so there is no single original '
+                      'link to compare it with. Each <code>u</code> value is unfurled separately.')
+    value = destinations[0]
+    # Base64 never contains "%", so a "%" is a layer of escaping left on the value.
+    if '%' in value:
+        value = urllib.parse.unquote(value)
+    decoded = _b64decode_text(value)
+    if not decoded:
+        return None, ('Not checked against u: u could not be decoded',
+                      '<code>d</code> is normally the domain of the URL in <code>u</code>, but '
+                      '<code>u</code> did not base64-decode to text, so they were not compared.')
+    # An email link has no host to compare (d is then the email address).
+    if decoded.lower().startswith('mailto:'):
+        return None, None
+    return _host_of(decoded) or None, None
+
+
 def _check_domain(unfurl, node):
     """Say whether d matches the host of the decoded u."""
     query = _parent_query(unfurl, node)
     if not query:
         return
-    pairs = urllib.parse.parse_qsl(query.replace('&amp;', '&'), keep_blank_values=True)
-    destinations = [value for key, value in pairs if key in ('u', 'amp;u')]
-    if len(destinations) > 1:
+    host, reason = destination_host(query)
+    if reason:
         unfurl.add_to_queue(
-            data_type='descriptor', key=None,
-            value=f'Not checked against u: the link has {len(destinations)} u values',
-            hover='<code>d</code> is normally the domain of the URL in <code>u</code>, but this '
-                  'link carries <code>u</code> more than once, so there is no single original '
-                  'link to compare it with. Each <code>u</code> value is unfurled separately.',
+            data_type='descriptor', key=None, value=reason[0], hover=reason[1],
             parent_id=node.node_id, incoming_edge_config=sophos_edge)
         return
-    decoded = _b64decode_text(destinations[0]) if destinations else None
-    if not decoded:
-        return
-    # An email link has no host to compare (d is then the email address).
-    if decoded.lower().startswith('mailto:'):
-        return
-    host = _host_of(decoded)
     domain = node.value.lower()
     if not host:
         return
