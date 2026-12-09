@@ -33,7 +33,9 @@
 #     deployments.
 #   - E looks like a truncated signature.
 
+import functools
 import re
+import urllib.parse
 
 fireeye_edge = {
     'color': {
@@ -44,6 +46,9 @@ fireeye_edge = {
 }
 
 FIREEYE_DOMAIN = 'protect2.fireeye.com'
+
+# The rewritten-link pages. Other pages on the host (images, Cloudflare pages) are not links.
+REWRITE_PATHS = ('/url', '/v1/url')
 
 KEY_RE = re.compile(r'^([0-9a-f]{8})-([0-9a-f]{8})-([0-9a-f]{8})-([0-9a-f]{12})-([0-9a-f]{16})$')
 
@@ -115,16 +120,71 @@ def _decode_key(unfurl, node):
            'that stops the link being altered.')
 
 
-def _from_query(unfurl, node):
-    """True if the pair was split from the URL's query string (not its fragment or a path parameter)."""
-    return any(parent.data_type == 'url.query' for parent in unfurl.get_predecessor_node(node) or [])
+def _parent_query(unfurl, node):
+    """The raw query string a pair was split from, or None for a fragment or path-parameter pair."""
+    for parent in unfurl.get_predecessor_node(node) or []:
+        if parent.data_type == 'url.query':
+            return parent.value
+    return None
+
+
+@functools.lru_cache(maxsize=32)
+def split_query(query):
+    """Split a FireEye query into (wrapper pairs, spilled pairs, raw original link).
+
+    FireEye puts u last, and often inserts the original link without escaping it.
+    Everything after the first "u=" in the raw query is then the original link, and
+    any "&" parameters in it were split off as if they were FireEye's own. Pairs are
+    decoded as parse_url decodes them, so they can be compared with its nodes.
+    """
+    tokens = query.split('&')
+    for i, token in enumerate(tokens):
+        if urllib.parse.unquote_plus(token.split('=', 1)[0]) == 'u':
+            break
+    else:
+        return frozenset(urllib.parse.parse_qsl(query, keep_blank_values=True)), frozenset(), None
+    wrapper = frozenset(urllib.parse.parse_qsl('&'.join(tokens[:i + 1]), keep_blank_values=True))
+    spilled = frozenset(urllib.parse.parse_qsl('&'.join(tokens[i + 1:]), keep_blank_values=True))
+    raw_link = '&'.join(tokens[i:]).partition('=')[2] if spilled else None
+    return wrapper, spilled, raw_link
+
+
+def _label_spilled(unfurl, node, ambiguous):
+    if ambiguous:
+        label = 'Ambiguous: FireEye parameter or part of the original link'
+        hover = ('The same parameter appears both before <code>u</code> and after it, where the '
+                 'original link\'s own parameters end up when FireEye does not escape it. Which '
+                 'one this is cannot be told, so it is not decoded as a FireEye field.')
+    else:
+        label = 'Part of the original link in u (not a FireEye parameter)'
+        hover = ('FireEye put the original link last, in <code>u</code>, without escaping it, so '
+                 'its own "<code>&</code>" parameters were split off as if they were FireEye\'s. '
+                 'This one comes after <code>u</code>. See the rebuilt original link under '
+                 '<code>u</code>.')
+    unfurl.add_to_queue(
+        data_type='descriptor', key=None, value=label, hover=hover,
+        parent_id=node.node_id, incoming_edge_config=fireeye_edge)
 
 
 def run(unfurl, node):
-    if node.data_type != 'url.query.pair' or node.key not in FIELDS:
+    if node.data_type != 'url.query.pair':
         return
 
-    if not unfurl.preceding_domain_matches(node, FIREEYE_DOMAIN) or not _from_query(unfurl, node):
+    if not unfurl.preceding_domain_matches(node, FIREEYE_DOMAIN):
+        return
+
+    # Only the rewritten-link pages, and only real query pairs (not a fragment's).
+    query = _parent_query(unfurl, node)
+    if query is None or unfurl.find_preceding_path(node) not in REWRITE_PATHS:
+        return
+
+    wrapper, spilled, raw_link = split_query(query)
+    pair = (node.key, node.value)
+    if pair in spilled:
+        _label_spilled(unfurl, node, ambiguous=pair in wrapper)
+        return
+
+    if node.key not in FIELDS:
         return
 
     label, hover = FIELDS[node.key]
@@ -134,3 +194,11 @@ def run(unfurl, node):
 
     if node.key == 'k':
         _decode_key(unfurl, node)
+    elif node.key == 'u' and raw_link:
+        unfurl.add_to_queue(
+            data_type='url', key=None, value=raw_link, label=f'Rebuilt original link: {raw_link}',
+            hover='Everything after <code>u=</code> in the FireEye link, as written. FireEye did not '
+                  'escape the original link, so <code>u</code> alone holds only the part before its '
+                  'first "<code>&</code>". This assumes, as observed, that <code>u</code> is the '
+                  'last FireEye parameter.',
+            parent_id=node.node_id, incoming_edge_config=fireeye_edge)
