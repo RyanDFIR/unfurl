@@ -2,6 +2,7 @@ __all__ = [
     "parse_base32",
     "parse_base58",
     "parse_base64",
+    "parse_barracuda",
     "parse_bing",
     "parse_brave",
     "parse_bluesky",
