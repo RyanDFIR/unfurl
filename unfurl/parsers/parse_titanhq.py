@@ -51,6 +51,8 @@ TITANHQ_HOST = 'linklock.titanhq.com'
 # Keys of the outer URL. "amp;data" is "data" copied out of HTML source without
 # unescaping "&amp;".
 DATA_KEYS = ('data', 'amp;data')
+# How many layers of %-encoding are undone when looking for the blob in a data value.
+MAX_UNQUOTES = 8
 
 OUTER_FIELDS = {
     'url': (
@@ -192,9 +194,10 @@ def _is_data_pair(unfurl, node):
             and unfurl.preceding_domain_matches(node, TITANHQ_HOST))
 
 
-def _data_pair_above(unfurl, node, max_hops=4):
+def _data_pair_above(unfurl, node, max_hops=MAX_UNQUOTES + 2):
     """The Link Lock data pair node is, or comes from by unquoting (a chain of
-    'string' nodes), or None."""
+    'string' nodes), or None. parse_url adds one unquoted string per layer of
+    %-encoding, so the chain is followed as far as it is unquoted."""
     for _ in range(max_hops):
         if _is_data_pair(unfurl, node):
             return node
@@ -207,23 +210,31 @@ def _data_pair_above(unfurl, node, max_hops=4):
     return None
 
 
-def _unquoted_is_whole(value):
-    """True if value, once %xx-unquoted, decodes to a whole blob. parse_url adds that
-    unquoted copy as a child (a doubly-encoded value ends in %3D rather than =), and
-    the generic parsers decode it there."""
-    unquoted = urllib.parse.unquote(value)
-    if unquoted == value:
-        return False
-    whole = _decode_whole(unquoted)
-    return whole is not None and whole[1]
+def _fully_unquoted(value):
+    """value with %xx-unquoting repeated until it stops changing (at most
+    MAX_UNQUOTES times), as parse_url's chain of unquoted string children ends."""
+    for _ in range(MAX_UNQUOTES):
+        unquoted = urllib.parse.unquote(value)
+        if unquoted == value:
+            break
+        value = unquoted
+    return value
 
 
 def _needs_recovery(value):
-    """(text, complete, dropped) if value is not a whole blob, and neither is its
-    unquoted form; otherwise None."""
-    if not isinstance(value, str) or _unquoted_is_whole(value):
+    """(text, complete, dropped) if value is not a whole blob once fully unquoted;
+    otherwise None. A whole blob reached by unquoting (a doubly-encoded value ends in
+    %3D rather than =) is left to the generic parsers, which decode it at the end of
+    parse_url's chain of unquoted copies. Recovery works from the fully unquoted
+    value, so it also succeeds when the base64 characters themselves were escaped."""
+    if not isinstance(value, str):
         return None
-    return _decode_not_whole(value)
+    unquoted = _fully_unquoted(value)
+    if unquoted != value:
+        whole = _decode_whole(unquoted)
+        if whole is not None and whole[1]:
+            return None
+    return _decode_not_whole(unquoted)
 
 
 def claims_data(unfurl, node):

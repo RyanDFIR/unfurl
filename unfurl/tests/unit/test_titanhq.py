@@ -177,6 +177,37 @@ class TestTitanHQLinkLock(unittest.TestCase):
         self.assertIn('www.example.net', hosts)
         self.assertEqual([], _pairs(test, 'u'))
 
+    def _truncated_with_escaped_first_char(self, layers):
+        data = _data(_old_fields('https://www.example.com/some/long/path/to/a/page?id=42'))
+        data = data[:len(data) - 8]
+        value = f'%{ord(data[0]):02X}' + data[1:]
+        for _ in range(layers):
+            value = urllib.parse.quote(value)
+        return _linklock('', dest='https://www.example.net/') + value
+
+    def _assert_recovered_once_and_not_unfurled(self, test):
+        recovered = _recovered(test)
+        self.assertEqual(1, len(recovered))
+        self.assertIn('incomplete', recovered[0].hover)
+        hosts = {n.value for n in test.nodes.values() if n.data_type == 'url.hostname'}
+        self.assertNotIn('www.example.com', hosts)
+        self.assertEqual([], _pairs(test, 'u'))
+
+    def test_escaped_base64_character_is_still_recovered(self):
+        # The first base64 character is itself %-escaped, so the data pair's value is
+        # not base64 until unquoted. Recovery works from the unquoted value.
+        test = _run(self._truncated_with_escaped_first_char(layers=1))
+        self._assert_recovered_once_and_not_unfurled(test)
+
+    def test_deeply_encoded_truncated_data_is_not_unfurled(self):
+        # Four layers of escaping: parse_url adds a chain of unquoted string copies, and
+        # the claim must follow the whole chain back to the data pair.
+        url = self._truncated_with_escaped_first_char(layers=4)
+        # After query decoding, the data pair's value starts with "%25252565".
+        self.assertIn('data=%2525252565', url)
+        test = _run(url)
+        self._assert_recovered_once_and_not_unfurled(test)
+
     def test_doubly_encoded_whole_data_is_decoded(self):
         # A whole blob escaped twice is decoded from its unquoted copy, and labelled.
         data = _data(_old_fields())
