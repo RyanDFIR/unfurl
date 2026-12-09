@@ -155,10 +155,38 @@ class TestTitanHQLinkLock(unittest.TestCase):
                    if str(v).startswith('Original link (partial, not unfurled): https://www.exa')]
         self.assertEqual(1, len(partial))
         # Only the outer url parameter's destination is unfurled, not the partial u.
-        self.assertFalse(any(n.data_type == 'url' and 'www.example.com' in str(n.value)
-                             for n in test.nodes.values()))
         hosts = {n.value for n in test.nodes.values() if n.data_type == 'url.hostname'}
+        self.assertNotIn('www.example.com', hosts)
         self.assertIn('www.example.net', hosts)
+
+    def test_doubly_encoded_truncated_data_is_not_unfurled(self):
+        # Escaped twice, the value ends in "%253D". After query decoding it ends in "%3D",
+        # and parse_url adds an unquoted copy ending in "=". That copy must not be
+        # inflated by the generic decoder and split into pairs either.
+        data = _data(_old_fields('https://www.example.com/some/long/path/to/a/page?id=42'))
+        data = data[:len(data) - 8]
+        data += '=' * (-len(data) % 4)
+        url = _linklock('', dest='https://www.example.net/') + urllib.parse.quote(urllib.parse.quote(data))
+        self.assertTrue(url.endswith('%253D'))
+        test = _run(url)
+        recovered = _recovered(test)
+        self.assertEqual(1, len(recovered))
+        self.assertIn('incomplete', recovered[0].hover)
+        hosts = {n.value for n in test.nodes.values() if n.data_type == 'url.hostname'}
+        self.assertNotIn('www.example.com', hosts)
+        self.assertIn('www.example.net', hosts)
+        self.assertEqual([], _pairs(test, 'u'))
+
+    def test_doubly_encoded_whole_data_is_decoded(self):
+        # A whole blob escaped twice is decoded from its unquoted copy, and labelled.
+        data = _data(_old_fields())
+        data += '=' * (-len(data) % 4)
+        url = _linklock('') + urllib.parse.quote(urllib.parse.quote(data))
+        test = _run(url)
+        self.assertEqual([], _recovered(test))
+        self.assertIn('Recipient domain', _child_values(test, _pairs(test, 'd')[0]))
+        hosts = {n.value for n in test.nodes.values() if n.data_type == 'url.hostname'}
+        self.assertIn('www.example.com', hosts)
 
     def test_data_over_the_size_limit_is_not_recovered(self):
         text = 'c=62716eea81501&u=' + 'a' * 1_100_000

@@ -192,11 +192,50 @@ def _is_data_pair(unfurl, node):
             and unfurl.preceding_domain_matches(node, TITANHQ_HOST))
 
 
+def _data_pair_above(unfurl, node, max_hops=4):
+    """The Link Lock data pair node is, or comes from by unquoting (a chain of
+    'string' nodes), or None."""
+    for _ in range(max_hops):
+        if _is_data_pair(unfurl, node):
+            return node
+        if node.data_type != 'string':
+            return None
+        parents = unfurl.get_predecessor_node(node)
+        if not parents:
+            return None
+        node = parents[0]
+    return None
+
+
+def _unquoted_is_whole(value):
+    """True if value, once %xx-unquoted, decodes to a whole blob. parse_url adds that
+    unquoted copy as a child (a doubly-encoded value ends in %3D rather than =), and
+    the generic parsers decode it there."""
+    unquoted = urllib.parse.unquote(value)
+    if unquoted == value:
+        return False
+    whole = _decode_whole(unquoted)
+    return whole is not None and whole[1]
+
+
+def _needs_recovery(value):
+    """(text, complete, dropped) if value is not a whole blob, and neither is its
+    unquoted form; otherwise None."""
+    if not isinstance(value, str) or _unquoted_is_whole(value):
+        return None
+    return _decode_not_whole(value)
+
+
 def claims_data(unfurl, node):
     """True if this parser decodes this node instead of parse_compressed: a Link Lock
-    data value that is not a whole compressed blob. parse_compressed would inflate a
-    cut-short blob silently and hand a partial link on as if it were whole."""
-    return _is_data_pair(unfurl, node) and _decode_not_whole(node.value) is not None
+    data value, or an unquoted copy of one, that is not a whole compressed blob.
+    parse_compressed would inflate a cut-short blob silently and hand a partial link
+    on as if it were whole."""
+    if node.data_type not in ('url.query.pair', 'string') or not isinstance(node.value, str):
+        return False
+    if _data_pair_above(unfurl, node) is None:
+        return False
+    return _needs_recovery(node.value) is not None
 
 
 def _field_label(key, value):
@@ -259,7 +298,7 @@ def _recover_data(unfurl, node):
     query string would be split into pairs again and a partial link unfurled (and
     possibly expanded) as if it were the real destination.
     """
-    recovered = _decode_not_whole(node.value)
+    recovered = _needs_recovery(node.value)
     if recovered is None:
         return
     text, complete, dropped = recovered
@@ -290,12 +329,13 @@ def _recover_data(unfurl, node):
 
 
 def _in_data_blob(unfurl, node):
-    """True if node is a pair split from the inflated data blob."""
+    """True if node is a pair split from the inflated data blob (inflated from the
+    data value itself, or from an unquoted copy of it)."""
     for parent in unfurl.get_predecessor_node(node) or []:
         if parent.data_type != 'string':
             continue
         for grandparent in unfurl.get_predecessor_node(parent) or []:
-            if grandparent.data_type == 'url.query.pair' and grandparent.key in DATA_KEYS:
+            if _data_pair_above(unfurl, grandparent) is not None:
                 return True
     return False
 
