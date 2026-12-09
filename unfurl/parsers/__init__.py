@@ -45,6 +45,7 @@ __all__ = [
     "parse_tiktok",
     "parse_timeflake",
     "parse_timestamp",
+    "parse_titanhq",
     "parse_trackers",
     "parse_twitter",
     "parse_ulid",
