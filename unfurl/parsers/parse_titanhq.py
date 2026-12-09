@@ -51,6 +51,10 @@ TITANHQ_HOST = 'linklock.titanhq.com'
 # Keys of the outer URL. "amp;data" is "data" copied out of HTML source without
 # unescaping "&amp;".
 DATA_KEYS = ('data', 'amp;data')
+# Layers of %-encoding undone when looking for the blob in a data value. Real links
+# have one or two; more than this is rejected (and still claimed), not decoded.
+MAX_UNQUOTES = 32
+TOO_DEEP = 'too deep'
 
 OUTER_FIELDS = {
     'url': (
@@ -211,24 +215,30 @@ def _data_pair_above(unfurl, node):
 
 def _fully_unquoted(value):
     """value with %xx-unquoting repeated until it stops changing, as parse_url's
-    chain of unquoted string children ends. Each unquote that changes the value
-    makes it shorter, so this always stops."""
-    while True:
+    chain of unquoted string children ends; or None if it is still changing after
+    MAX_UNQUOTES layers. The limit bounds the work per call (each pass scans the
+    whole value); callers treat None as "claimed and rejected", never as "not
+    claimed", so piling on layers cannot get incomplete data past this parser."""
+    for _ in range(MAX_UNQUOTES):
         unquoted = urllib.parse.unquote(value)
         if unquoted == value:
             return value
         value = unquoted
+    return None
 
 
 def _needs_recovery(value):
     """(text, complete, dropped) if value is not a whole blob once fully unquoted;
-    otherwise None. A whole blob reached by unquoting (a doubly-encoded value ends in
-    %3D rather than =) is left to the generic parsers, which decode it at the end of
-    parse_url's chain of unquoted copies. Recovery works from the fully unquoted
-    value, so it also succeeds when the base64 characters themselves were escaped."""
+    TOO_DEEP if it has more than MAX_UNQUOTES layers of %-encoding; otherwise None.
+    A whole blob reached by unquoting (a doubly-encoded value ends in %3D rather
+    than =) is left to the generic parsers, which decode it at the end of parse_url's
+    chain of unquoted copies. Recovery works from the fully unquoted value, so it
+    also succeeds when the base64 characters themselves were escaped."""
     if not isinstance(value, str):
         return None
     unquoted = _fully_unquoted(value)
+    if unquoted is None:
+        return TOO_DEEP
     if unquoted != value:
         whole = _decode_whole(unquoted)
         if whole is not None and whole[1]:
@@ -310,6 +320,15 @@ def _recover_data(unfurl, node):
     """
     recovered = _needs_recovery(node.value)
     if recovered is None:
+        return
+    if recovered == TOO_DEEP:
+        unfurl.add_to_queue(
+            data_type='descriptor', key=None,
+            value=f'Not decoded: more than {MAX_UNQUOTES} layers of %-encoding',
+            hover='The <code>data</code> value is wrapped in more layers of '
+                  '%-encoding than a real Link Lock link has, so it was not decoded. '
+                  'Nothing in it is shown as a link.',
+            parent_id=node.node_id, incoming_edge_config=titanhq_edge)
         return
     text, complete, dropped = recovered
     if not utils.is_printable_ascii(text):

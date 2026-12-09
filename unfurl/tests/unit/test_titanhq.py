@@ -217,6 +217,18 @@ class TestTitanHQLinkLock(unittest.TestCase):
         self.assertFalse(any(n.data_type == 'string' and str(n.value).startswith('c=62716eea81501')
                              for n in test.nodes.values()))
 
+    def test_too_many_escape_layers_are_rejected_not_released(self):
+        # Past the layer limit the value stays claimed and is rejected with a note:
+        # nothing is inflated, by this parser or the generic one.
+        test = _run(self._truncated_with_escaped_first_char(layers=40))
+        notes = [n for n in test.nodes.values()
+                 if str(n.value).startswith('Not decoded: more than')]
+        self.assertEqual(1, len(notes))
+        self.assertEqual([], _recovered(test))
+        self.assertFalse(any(n.data_type == 'string' and str(n.value).startswith('c=62716eea81501')
+                             for n in test.nodes.values()))
+        self.assertEqual([], _pairs(test, 'u'))
+
     def test_doubly_encoded_whole_data_is_decoded(self):
         # A whole blob escaped twice is decoded from its unquoted copy, and labelled.
         data = _data(_old_fields())
