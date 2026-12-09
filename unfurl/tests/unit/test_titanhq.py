@@ -208,6 +208,15 @@ class TestTitanHQLinkLock(unittest.TestCase):
         test = _run(url)
         self._assert_recovered_once_and_not_unfurled(test)
 
+    def test_many_escape_layers_do_not_reach_the_generic_inflater(self):
+        # There is no layer limit to get past: twelve layers are still claimed, and
+        # no undescribed partial text appears anywhere in the graph.
+        test = _run(self._truncated_with_escaped_first_char(layers=12))
+        self._assert_recovered_once_and_not_unfurled(test)
+        # The inflated text starts with the "c" field; no string node may hold it.
+        self.assertFalse(any(n.data_type == 'string' and str(n.value).startswith('c=62716eea81501')
+                             for n in test.nodes.values()))
+
     def test_doubly_encoded_whole_data_is_decoded(self):
         # A whole blob escaped twice is decoded from its unquoted copy, and labelled.
         data = _data(_old_fields())

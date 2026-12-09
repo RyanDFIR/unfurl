@@ -51,8 +51,6 @@ TITANHQ_HOST = 'linklock.titanhq.com'
 # Keys of the outer URL. "amp;data" is "data" copied out of HTML source without
 # unescaping "&amp;".
 DATA_KEYS = ('data', 'amp;data')
-# How many layers of %-encoding are undone when looking for the blob in a data value.
-MAX_UNQUOTES = 8
 
 OUTER_FIELDS = {
     'url': (
@@ -194,31 +192,32 @@ def _is_data_pair(unfurl, node):
             and unfurl.preceding_domain_matches(node, TITANHQ_HOST))
 
 
-def _data_pair_above(unfurl, node, max_hops=MAX_UNQUOTES + 2):
+def _data_pair_above(unfurl, node):
     """The Link Lock data pair node is, or comes from by unquoting (a chain of
     'string' nodes), or None. parse_url adds one unquoted string per layer of
-    %-encoding, so the chain is followed as far as it is unquoted."""
-    for _ in range(max_hops):
+    %-encoding, so the whole chain is followed, however long; there is no hop limit
+    an input could get past by adding layers."""
+    seen = set()
+    while node is not None and node.node_id not in seen:
+        seen.add(node.node_id)
         if _is_data_pair(unfurl, node):
             return node
         if node.data_type != 'string':
             return None
         parents = unfurl.get_predecessor_node(node)
-        if not parents:
-            return None
-        node = parents[0]
+        node = parents[0] if parents else None
     return None
 
 
 def _fully_unquoted(value):
-    """value with %xx-unquoting repeated until it stops changing (at most
-    MAX_UNQUOTES times), as parse_url's chain of unquoted string children ends."""
-    for _ in range(MAX_UNQUOTES):
+    """value with %xx-unquoting repeated until it stops changing, as parse_url's
+    chain of unquoted string children ends. Each unquote that changes the value
+    makes it shorter, so this always stops."""
+    while True:
         unquoted = urllib.parse.unquote(value)
         if unquoted == value:
-            break
+            return value
         value = unquoted
-    return value
 
 
 def _needs_recovery(value):
