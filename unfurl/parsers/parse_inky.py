@@ -176,6 +176,18 @@ def _split_key(unfurl, node):
         parent_id=node.node_id, incoming_edge_config=inky_edge)
 
 
+def _from_inky_token(unfurl, node):
+    """True if the nearest query pair above node is INKY's t (token) or id (message key).
+
+    Field names like "e" and "k" are common, so JSON or text decoded from some other
+    parameter on an INKY page is not labeled as INKY data.
+    """
+    for ancestor in unfurl.get_predecessor_chain(node):
+        if ancestor.data_type == 'url.query.pair':
+            return ancestor.key in ('t', 'id')
+    return False
+
+
 def run(unfurl, node):
     if not isinstance(node.value, str) and node.data_type != 'json':
         return
@@ -190,7 +202,8 @@ def run(unfurl, node):
         return
 
     if node.data_type == 'json':
-        if node.key not in PAYLOAD_FIELDS or not unfurl.preceding_domain_matches(node, INKY_DOMAIN):
+        if node.key not in PAYLOAD_FIELDS or not unfurl.preceding_domain_matches(node, INKY_DOMAIN) \
+                or not _from_inky_token(unfurl, node):
             return
         label, hover = PAYLOAD_FIELDS[node.key]
         _descriptor(unfurl, node, label, hover)
@@ -200,5 +213,5 @@ def run(unfurl, node):
 
     # The cheap checks come first: this runs on every string node.
     if node.data_type == 'string' and node.value.count('/') == 3 \
-            and unfurl.preceding_domain_matches(node, INKY_DOMAIN):
+            and unfurl.preceding_domain_matches(node, INKY_DOMAIN) and _from_inky_token(unfurl, node):
         _split_key(unfurl, node)

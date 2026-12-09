@@ -70,6 +70,18 @@ class TestInky(unittest.TestCase):
         self.assertTrue(_has(test, data_type='epoch-seconds', value=1700000000))
         self.assertTrue(_has(test, data_type='timestamp.epoch-seconds', value='2023-11-14 22:13:20+00:00'))
 
+    def test_json_from_another_parameter_is_not_labeled(self):
+        payload = {'e': 'sender@example.net', 'k': self.KEY, 'tl': 1}
+        test = _run('https://shared.outlook.inky.com/link?x=' + _b64(json.dumps(payload)))
+        self.assertTrue(any(n.data_type == 'json' and n.key == 'e' for n in test.nodes.values()))
+        self.assertNotIn('Sender email address (suspected)', _labels(test))
+        self.assertNotIn('INKY message key', _labels(test))
+        self.assertNotIn('INKY team: exampleteam', _labels(test))
+
+    def test_key_from_another_parameter_is_not_split(self):
+        test = _run('https://shared.outlook.inky.com/details?x=' + _b64(self.KEY))
+        self.assertNotIn('INKY team: exampleteam', _labels(test))
+
     def test_details_id_is_split(self):
         test = _run('https://shared.outlook.inky.com/details?id=' + _b64(self.KEY))
         self.assertIn('INKY team: exampleteam', _labels(test))
