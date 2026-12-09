@@ -169,7 +169,10 @@ def _parent_query(unfurl, node):
 def _is_boundary(raw_pair, boundary_keys):
     """Whether a raw "key=value" segment is a Barracuda parameter. Key and value
     are percent-decoded before checking, so an encoded token still counts."""
-    key, _, value = raw_pair.partition('=')
+    key, sep, value = raw_pair.partition('=')
+    if not sep:
+        # A bare "typo" (no "=") is a destination parameter, not Barracuda's.
+        return False
     key = urllib.parse.unquote(key).lower()
     if key in boundary_keys:
         return True

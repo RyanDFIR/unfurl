@@ -166,6 +166,14 @@ class TestBarracudaLinkProtection(unittest.TestCase):
         self.assertIn('Part of the original link (not a Barracuda parameter)',
                       _child_values(test, _pair(test, 'y')))
 
+    def test_bare_flag_without_equals_stays_in_original_link(self):
+        """A destination's own bare "typo" (no "=") is not a Barracuda boundary."""
+        original = 'https://news.example.net/?x=1&y=2&typo&z=3'
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{_token()}&typo=1')
+
+        self.assertTrue([n for n in _children(test, _pair(test, 'a'))
+                         if n.label == f'Rebuilt original link: {original}'])
+
     def test_spilled_a_is_not_the_wrapper_a(self):
         original = 'https://news.example.net/?x=1&a=b'
         test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{_token()}&typo=1')
