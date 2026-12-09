@@ -57,15 +57,14 @@ C_RE = re.compile(r'^(?P<marker>[A-Za-z]),(?P<version>[^,]*),(?P<token>[A-Za-z0-
 UNESCAPED_A_RE = re.compile(r'(?:^|&)a=(?=[A-Za-z][A-Za-z0-9+.-]*://)')
 
 # Where an unescaped original link ends: the next Barracuda parameter. A "c" only
-# counts if its whole value has the token shape (marker, version, at least 16
-# base64url characters, up to two padding commas), so a destination's own "c"
-# that merely starts with a letter and a comma is kept as part of the link.
-_SEP = r'(?:,|%2C)'
-BARRACUDA_TOKEN_PARAM = rf'c=[A-Za-z]{_SEP}[A-Za-z0-9]{{1,4}}{_SEP}[A-Za-z0-9_-]{{16,}}{_SEP}{{0,2}}(?=&|$)'
-BARRACUDA_PARAM_AFTER_A_RE = re.compile(rf'&(?:{BARRACUDA_TOKEN_PARAM}|typo=|ancr_add=)', re.IGNORECASE)
+# counts if its whole value, once percent-decoded, has the token shape: the marker
+# "E" (or "e" in lowercased copies, the only markers seen), a version, at least 16
+# base64url characters and up to two padding commas. A destination's own "c" that
+# merely starts with a letter and a comma is kept as part of the link.
+BARRACUDA_TOKEN_RE = re.compile(r'^[Ee],[A-Za-z0-9]{1,4},[A-Za-z0-9_-]{16,},{0,2}$')
+BOUNDARY_KEYS = ('typo', 'ancr_add')
 # On the warning page's video link, "r" (the threat category) is also Barracuda's.
-WARNING_VIDEO_PARAM_AFTER_A_RE = re.compile(
-    rf'&(?:{BARRACUDA_TOKEN_PARAM}|typo=|ancr_add=|r=)', re.IGNORECASE)
+WARNING_VIDEO_BOUNDARY_KEYS = BOUNDARY_KEYS + ('r',)
 
 A_HOVER = (
     'The original link from the email, which Barracuda Link Protection checks when it '
@@ -167,27 +166,51 @@ def _parent_query(unfurl, node):
     return None
 
 
-def _spilled_a(query, path=''):
-    """The original link as written, if it was inserted without escaping and its
-    "&" parameters were split off into the Barracuda URL's own query; else None.
+def _is_boundary(raw_pair, boundary_keys):
+    """Whether a raw "key=value" segment is a Barracuda parameter. Key and value
+    are percent-decoded before checking, so an encoded token still counts."""
+    key, _, value = raw_pair.partition('=')
+    key = urllib.parse.unquote(key).lower()
+    if key in boundary_keys:
+        return True
+    return key == 'c' and bool(BARRACUDA_TOKEN_RE.match(urllib.parse.unquote(value)))
 
-    The value runs from "a=" up to the first Barracuda parameter after it: a
-    complete token, typo, ancr_add, or (on the warning page's video link) r.
+
+def _spilled_a(query, path=''):
+    """Return (original, wrapper_index) if the original link was inserted without
+    escaping and its "&" parameters were split off into the Barracuda URL's own
+    query; else (None, None).
+
+    original is the link as written in the raw query: from "a=" up to the first
+    Barracuda parameter after it (a complete token, typo, ancr_add, or on the
+    warning page's video link r). wrapper_index says which "a" pair (counting
+    from 0, in query order) is the Barracuda URL's own.
     """
     m = UNESCAPED_A_RE.search(query)
     if not m:
-        return None
+        return None, None
     rest = query[m.end():]
-    boundary = WARNING_VIDEO_PARAM_AFTER_A_RE if path == WARNING_VIDEO_PATH else BARRACUDA_PARAM_AFTER_A_RE
-    end = boundary.search(rest)
-    original = rest[:end.start()] if end else rest
-    return original if '&' in original else None
+    boundary_keys = WARNING_VIDEO_BOUNDARY_KEYS if path == WARNING_VIDEO_PATH else BOUNDARY_KEYS
+    segments = rest.split('&')
+    for i in range(1, len(segments)):
+        if _is_boundary(segments[i], boundary_keys):
+            original = '&'.join(segments[:i])
+            break
+    else:
+        original = rest
+    if '&' not in original:
+        return None, None
+    before = urllib.parse.parse_qsl(query[:m.start()], keep_blank_values=True)
+    return original, sum(1 for k, _ in before if k == 'a')
 
 
-def _wrapper_a_value(original):
-    """The value urllib gave the Barracuda URL's own "a" pair, which holds only the
-    part of an unescaped original link before its first "&"."""
-    return urllib.parse.parse_qsl('a=' + original.split('&', 1)[0], keep_blank_values=True)[0][1]
+def _a_occurrence(unfurl, node):
+    """Which "a" pair (counting from 0, in query order) this node is. parse_url
+    adds a query's pairs in order, so node IDs follow query order."""
+    siblings = [n for n in unfurl.nodes.values()
+                if n.parent_id == node.parent_id and n.data_type == 'url.query.pair'
+                and n.key == 'a']
+    return sorted(n.node_id for n in siblings).index(node.node_id)
 
 
 def _spilled_pairs(original):
@@ -220,11 +243,12 @@ def run(unfurl, node):
 
     common = dict(key=None, parent_id=node.node_id, incoming_edge_config=barracuda_edge)
     path = unfurl.find_preceding_path(node)
-    original = _spilled_a(_parent_query(unfurl, node) or '', path)
+    original, wrapper_index = _spilled_a(_parent_query(unfurl, node) or '', path)
 
-    # With an unescaped original link, only the "a" pair holding its first part is
-    # Barracuda's; a later "a" belongs to the original link and is handled below.
-    if node.key == 'a' and (not original or node.value == _wrapper_a_value(original)):
+    # With an unescaped original link, only the "a" pair at the position where it
+    # starts is Barracuda's; any other "a" belongs to the original link and is
+    # handled below, even if its value is the same.
+    if node.key == 'a' and (not original or _a_occurrence(unfurl, node) == wrapper_index):
         unfurl.add_to_queue(
             data_type='descriptor', value='Original link (wrapped by Barracuda Link Protection)',
             hover=A_HOVER, **common)

@@ -181,6 +181,48 @@ class TestBarracudaLinkProtection(unittest.TestCase):
         self.assertEqual([wrapper.node_id], [n.parent_id for n in rebuilt])
         self.assertEqual(original, rebuilt[0].value)
 
+    def test_spilled_a_with_same_value_as_wrapper(self):
+        """The wrapper "a" is picked by position, so a spilled "a" with the very
+        same value is still marked as part of the original link."""
+        first = 'https://news.example.net/?x=1'
+        original = f'{first}&a={first}'
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{_token()}&typo=1')
+
+        # The Barracuda URL's own query is the first one; the rebuilt link has its own.
+        query = min((n for n in test.nodes.values() if n.data_type == 'url.query'),
+                    key=lambda n: n.node_id)
+        a_pairs = sorted((n for n in test.nodes.values()
+                          if n.data_type == 'url.query.pair' and n.key == 'a'
+                          and n.parent_id == query.node_id),
+                         key=lambda n: n.node_id)
+        self.assertEqual([first, first], [n.value for n in a_pairs])
+        self.assertIn('Original link (wrapped by Barracuda Link Protection)',
+                      _child_values(test, a_pairs[0]))
+        second = _child_values(test, a_pairs[1])
+        self.assertIn('Part of the original link (not a Barracuda parameter)', second)
+        self.assertNotIn('Original link (wrapped by Barracuda Link Protection)', second)
+        rebuilt = [n for n in test.nodes.values()
+                   if str(n.label).startswith('Rebuilt original link')]
+        self.assertEqual([a_pairs[0].node_id], [n.parent_id for n in rebuilt])
+        self.assertEqual(original, rebuilt[0].value)
+
+    def test_percent_encoded_token_ends_unescaped_original_link(self):
+        original = 'https://news.example.net/?x=1&y=2'
+        token = '%41' + 'A' * 103  # decodes to 104 base64url characters
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=E,1,{token}')
+
+        self.assertTrue([n for n in _children(test, _pair(test, 'a'))
+                         if n.label == f'Rebuilt original link: {original}'])
+        self.assertIn('Token version: 1', _child_values(test, _pair(test, 'c')))
+
+    def test_token_shaped_c_with_other_marker_stays_in_original_link(self):
+        """Only the "E" marker (or "e") ends the original link."""
+        original = f'https://news.example.net/?x=1&c=X,1,{"B" * 20}&y=2'
+        test = _run(f'https://linkprotect.cudasvc.com/url?a={original}&c=e,1,{_token(78)}&typo=1')
+
+        self.assertTrue([n for n in _children(test, _pair(test, 'a'))
+                         if n.label == f'Rebuilt original link: {original}'])
+
     def test_warning_video_r_ends_unescaped_original_link(self):
         original = 'http://news.example.net/?x=1&y=2'
         test = _run('https://linkprotect.cudasvc.com/security-videos.html'
